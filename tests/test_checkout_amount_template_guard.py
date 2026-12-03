@@ -113,10 +113,24 @@ class CheckoutGuard(unittest.TestCase):
                     INSERT INTO leads VALUES
                         ('setup','setup@example.invalid','Synthetic A',1,'Hello','Preview'),
                         ('managed','managed@example.invalid','Synthetic B',1,'Hello','Preview'),
-                        ('other','other@example.invalid','Synthetic C',1,'Hello','Preview');
+                        ('other','other@example.invalid','Synthetic C',1,'Hello','Preview'),
+                        ('delivered','delivered@example.invalid','Synthetic D',1,'Hello','Preview'),
+                        ('pending','pending@example.invalid','Synthetic E',1,'Hello','Preview');
                     INSERT INTO events VALUES
                         ('setup','affirmative_purchase_intent','2026-01-01T00:00:00Z','{}'),
-                        ('managed','managed_plan_interested','2026-01-01T00:00:00Z','{}');
+                        ('managed','managed_plan_interested','2026-01-01T00:00:00Z','{}'),
+                        ('delivered','sale','2026-01-01T00:00:00Z','{"processor_event_id":"evt_fixture_delivered"}'),
+                        ('pending','sale','2026-01-01T00:00:00Z','{"processor_event_id":"evt_fixture_pending"}');
+                    CREATE TABLE payment_events (processor_event_id TEXT, lead_id TEXT,
+                        processor TEXT, amount REAL, created_at TEXT);
+                    INSERT INTO payment_events VALUES
+                        ('evt_fixture_delivered','delivered','stripe',100,'2026-01-01T00:00:00Z'),
+                        ('evt_fixture_pending','pending','stripe',100,'2026-01-01T00:00:00Z');
+                    CREATE TABLE setup_delivery_receipts (lead_id TEXT, processor_event_id TEXT,
+                        artifact_sha256 TEXT, evidence_url TEXT, completed_at TEXT);
+                    INSERT INTO setup_delivery_receipts VALUES
+                        ('delivered','evt_fixture_delivered','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                         'https://example.invalid/synthetic-delivery','2026-01-01T00:01:00Z');
                 """)
             for bad in ('abc', 'NaN', 'Infinity', '0', '-1', '0.001', '100000000'):
                 with self.subTest(price=bad):
@@ -130,13 +144,16 @@ class CheckoutGuard(unittest.TestCase):
                         [sys.executable, str(SCRIPT.with_name('next_actions.py'))],
                         env=env, text=True))
                     by_id = {a['lead_id']: a for a in result['actions']}
-                    for key in ('setup', 'managed'):
+                    for key in ('setup', 'managed', 'delivered'):
                         action = by_id[key]
                         self.assertEqual(action['action'], 'review_reply')
                         self.assertFalse(action['external_action_allowed'])
                         self.assertNotIn('amount', action)
                         self.assertNotIn('checkout_url', action)
                     self.assertEqual(by_id['other']['action'], 'send_initial')
+                    self.assertEqual(by_id['pending']['action'], 'fulfill_setup')
+                    self.assertFalse(by_id['pending']['external_action_allowed'])
+                    self.assertNotIn('checkout_url', by_id['pending'])
             # A valid price still produces the existing action types.
             env.update(OFFER_PRICE='100', MANAGED_MONTHLY_PRICE='99')
             result = json.loads(subprocess.check_output(
@@ -146,6 +163,12 @@ class CheckoutGuard(unittest.TestCase):
             self.assertEqual(by_id['setup']['amount'], 100)
             self.assertEqual(by_id['managed']['action'], 'send_managed_checkout')
             self.assertEqual(by_id['managed']['amount'], 99)
+            self.assertEqual(by_id['delivered']['action'], 'offer_optional_managed_plan')
+            self.assertEqual(by_id['delivered']['amount'], 99)
+            self.assertIn('$99.00/month', by_id['delivered']['body'])
+            self.assertNotIn('checkout_url', by_id['delivered'])
+            self.assertEqual(by_id['pending']['action'], 'fulfill_setup')
+            self.assertFalse(by_id['pending']['external_action_allowed'])
 
 
 if __name__ == '__main__':
