@@ -52,7 +52,31 @@ class CheckoutGuard(unittest.TestCase):
                 self.assertIsNone(checkout_url(lead, template, '100', 'Synthetic'))
         with patch.dict(os.environ, {**enabled, 'REVENUE_AGENT_KILL_SWITCH': ' false '}):
             self.assertEqual(checkout_url(lead, template, '100', 'Synthetic'),
-                             'https://example.invalid/pay?amount=100')
+                             'https://example.invalid/pay?amount=100.00')
+
+    def test_routing_amount_template_parity(self):
+        from unittest.mock import patch
+        from scripts.next_actions import checkout_url
+
+        lead = {'id': 'synthetic', 'email': ''}
+        template = 'https://example.invalid/pay?amount={amount}'
+        enabled = {'DELIVERY_ENABLED': 'true',
+                   'REVENUE_AGENT_EXECUTION_ENABLED': 'true',
+                   'REVENUE_AGENT_KILL_SWITCH': 'false'}
+        with patch.dict(os.environ, enabled):
+            for amount in ('NaN', 'Infinity', '0', '-1', '0.001', 'abc', '100000000'):
+                with self.subTest(amount=amount):
+                    self.assertIsNone(checkout_url(lead, template, amount, 'Synthetic'))
+            for bad in ('http://example.invalid/pay', 'https://{lead_id}.example.invalid/pay',
+                        'https://example.invalid/pay?x={unknown}',
+                        'https://example.invalid/pay?x={email.__class__}',
+                        'https://user:secret@example.invalid/pay'):
+                with self.subTest(template=bad):
+                    self.assertIsNone(checkout_url(lead, bad, '100', 'Synthetic'))
+            for amount in ('100', '100.5', '0.01'):
+                with self.subTest(valid_amount=amount):
+                    self.assertEqual(checkout_url(lead, template, amount, 'Synthetic'),
+                                     self.invoke(amount)['checkout_url'])
 
     def test_invalid_template(self):
         for template in ('http://example.invalid/pay', '//example.invalid/pay',
