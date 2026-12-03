@@ -3,12 +3,13 @@
 import json
 import os
 import sqlite3
-import urllib.parse
 from datetime import datetime, timezone, timedelta
 try:
     from .setup_fulfillment import delivery_complete
+    from .checkout_link import render_checkout
 except ImportError:
     from setup_fulfillment import delivery_complete
+    from checkout_link import render_checkout
 
 DB_PATH = os.getenv('REVENUE_DB_PATH', '/files/data/revenue_agent.db')
 FOLLOWUP_HOURS = int(os.getenv('FOLLOWUP_HOURS', '72'))
@@ -32,13 +33,11 @@ def checkout_url(lead, template=CHECKOUT_URL_TEMPLATE, amount=OFFER_PRICE, offer
             or os.getenv('REVENUE_AGENT_EXECUTION_ENABLED', 'false').strip().lower() != 'true'
             or os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').strip().lower() != 'false'):
         return None
-    values = {
-        'lead_id': urllib.parse.quote(str(lead['id']), safe=''),
-        'email': urllib.parse.quote(str(lead['email'] or ''), safe=''),
-        'amount': urllib.parse.quote(str(amount), safe=''),
-        'offer': urllib.parse.quote(str(offer), safe=''),
-    }
-    return template.format(**values)
+    try:
+        url, _ = render_checkout(template, lead['id'], lead['email'], amount, offer)
+        return url
+    except ValueError:
+        return None
 
 
 def reply_state(kinds):
