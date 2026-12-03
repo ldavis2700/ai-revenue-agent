@@ -38,6 +38,22 @@ class CheckoutGuard(unittest.TestCase):
             with self.subTest(flag=flag, value=value):
                 self.assertFalse(self.invoke(**{flag: value})['ready'])
 
+    def test_routing_kill_switch(self):
+        from unittest.mock import patch
+        from scripts.next_actions import checkout_url
+
+        lead = {'id': 'synthetic', 'email': ''}
+        template = 'https://example.invalid/pay?amount={amount}'
+        enabled = {'DELIVERY_ENABLED': 'true',
+                   'REVENUE_AGENT_EXECUTION_ENABLED': 'true'}
+        for flag in ('true', 'unknown', '', '0', 'yes'):
+            with self.subTest(flag=flag), patch.dict(os.environ, {
+                    **enabled, 'REVENUE_AGENT_KILL_SWITCH': flag}):
+                self.assertIsNone(checkout_url(lead, template, '100', 'Synthetic'))
+        with patch.dict(os.environ, {**enabled, 'REVENUE_AGENT_KILL_SWITCH': ' false '}):
+            self.assertEqual(checkout_url(lead, template, '100', 'Synthetic'),
+                             'https://example.invalid/pay?amount=100')
+
     def test_invalid_template(self):
         for template in ('http://example.invalid/pay', '//example.invalid/pay',
                          'javascript:alert(1)', 'https:///pay',
