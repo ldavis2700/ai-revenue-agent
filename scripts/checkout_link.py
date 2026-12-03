@@ -15,8 +15,8 @@ DEFAULT_AMOUNT = os.getenv('OFFER_PRICE', '100')
 DEFAULT_OFFER = os.getenv('OFFER_NAME', 'AI Customer Response System')
 
 
-def render_checkout(template, lead_id, email, amount, offer):
-    """Validate syntax only; provider identity and actual price are separate gates."""
+def normalize_checkout_amount(amount):
+    """Return a positive, finite, exact-cent USD amount as canonical text."""
     try:
         amount = Decimal(str(amount))
         if (not amount.is_finite() or amount <= 0 or amount > Decimal('99999999.99')
@@ -25,7 +25,12 @@ def render_checkout(template, lead_id, email, amount, offer):
         amount_text = format(amount, '.2f')
     except (InvalidOperation, ValueError, TypeError):
         raise ValueError('invalid_checkout_amount') from None
+    return amount_text
 
+
+def render_checkout(template, lead_id, email, amount, offer):
+    """Validate syntax only; provider identity and actual price are separate gates."""
+    amount_text = normalize_checkout_amount(amount)
     values = {
         'lead_id': urllib.parse.quote(str(lead_id), safe=''),
         'email': urllib.parse.quote(str(email or ''), safe=''),

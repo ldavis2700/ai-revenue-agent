@@ -98,6 +98,55 @@ class CheckoutGuard(unittest.TestCase):
     def test_missing_template(self):
         self.assertFalse(self.invoke(CHECKOUT_URL_TEMPLATE='')['ready'])
 
+    def test_invalid_prices_do_not_abort_other_leads_or_emit_checkout(self):
+        import sqlite3
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / 'synthetic.db'
+            with sqlite3.connect(db) as conn:
+                conn.executescript("""
+                    CREATE TABLE leads (id TEXT, email TEXT, company TEXT,
+                        contact_allowed INTEGER, outreach_subject TEXT, outreach_body TEXT);
+                    CREATE TABLE events (lead_id TEXT, event_type TEXT,
+                        created_at TEXT, metadata TEXT);
+                    INSERT INTO leads VALUES
+                        ('setup','setup@example.invalid','Synthetic A',1,'Hello','Preview'),
+                        ('managed','managed@example.invalid','Synthetic B',1,'Hello','Preview'),
+                        ('other','other@example.invalid','Synthetic C',1,'Hello','Preview');
+                    INSERT INTO events VALUES
+                        ('setup','affirmative_purchase_intent','2026-01-01T00:00:00Z','{}'),
+                        ('managed','managed_plan_interested','2026-01-01T00:00:00Z','{}');
+                """)
+            for bad in ('abc', 'NaN', 'Infinity', '0', '-1', '0.001', '100000000'):
+                with self.subTest(price=bad):
+                    env = {**os.environ, 'REVENUE_DB_PATH': str(db),
+                           'OFFER_PRICE': bad, 'MANAGED_MONTHLY_PRICE': bad,
+                           'CHECKOUT_URL_TEMPLATE': 'https://example.invalid/setup?amount={amount}',
+                           'MANAGED_CHECKOUT_URL_TEMPLATE': 'https://example.invalid/managed?amount={amount}',
+                           'DELIVERY_ENABLED': 'true', 'REVENUE_AGENT_EXECUTION_ENABLED': 'true',
+                           'REVENUE_AGENT_KILL_SWITCH': 'false'}
+                    result = json.loads(subprocess.check_output(
+                        [sys.executable, str(SCRIPT.with_name('next_actions.py'))],
+                        env=env, text=True))
+                    by_id = {a['lead_id']: a for a in result['actions']}
+                    for key in ('setup', 'managed'):
+                        action = by_id[key]
+                        self.assertEqual(action['action'], 'review_reply')
+                        self.assertFalse(action['external_action_allowed'])
+                        self.assertNotIn('amount', action)
+                        self.assertNotIn('checkout_url', action)
+                    self.assertEqual(by_id['other']['action'], 'send_initial')
+            # A valid price still produces the existing action types.
+            env.update(OFFER_PRICE='100', MANAGED_MONTHLY_PRICE='99')
+            result = json.loads(subprocess.check_output(
+                [sys.executable, str(SCRIPT.with_name('next_actions.py'))], env=env, text=True))
+            by_id = {a['lead_id']: a for a in result['actions']}
+            self.assertEqual(by_id['setup']['action'], 'send_checkout')
+            self.assertEqual(by_id['setup']['amount'], 100)
+            self.assertEqual(by_id['managed']['action'], 'send_managed_checkout')
+            self.assertEqual(by_id['managed']['amount'], 99)
+
 
 if __name__ == '__main__':
     unittest.main()
