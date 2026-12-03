@@ -276,5 +276,5 @@ jobs:
       - name: Test consented inbound validation
         run: node --test tests/revenue_inbound_validation.test.mjs
       - name: Test Stripe revenue event normalization
-        run: node --test tests/stripe_paid_event.test.mjs tests/stripe_apex_ownership.test.mjs tests/stripe_webhook_body.test.mjs tests/stripe_lead_attribution.test.mjs
+        run: node --test tests/stripe_paid_event.test.mjs tests/stripe_apex_ownership.test.mjs tests/stripe_webhook_body.test.mjs tests/stripe_lead_attribution.test.mjs tests/stripe_invoice_route.test.mjs supabase/functions/stripe-revenue/invoice-allocation.test.mjs supabase/functions/stripe-revenue/invoice-hold.test.mjs
 
