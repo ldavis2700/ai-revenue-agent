@@ -3,7 +3,7 @@ export function reviewInvoiceAllocation(invoice, page) {
   // Pure shape check; caller must retrieve every page from the authenticated
   // processor and independently reconcile charges, refunds, disputes and payouts.
   const hold = reason => ({ state: "reconciliation_required", reason, cashVerified: false });
-  const validId = (v, prefix) => typeof v === "string" && v.startsWith(prefix) && /^[A-Za-z0-9_]+$/.test(v) && v.length > prefix.length;
+  const validId = (v, prefix) => typeof v === "string" && v.startsWith(prefix) && /^[A-Za-z0-9_]+$/.test(v) && v.length > prefix.length && v.length <= 128;
   if (!invoice || invoice.livemode !== true || !validId(invoice.id, "in_") || invoice.status !== "paid") return hold("invoice_not_live_paid");
   if (invoice.paid_out_of_band === true) return hold("external_payment_evidence_required");
   if (!Number.isSafeInteger(invoice.amount_paid) || invoice.amount_paid <= 0 || !/^[a-z]{3}$/.test(invoice.currency ?? "")) return hold("invalid_invoice_amount_currency");
@@ -13,7 +13,10 @@ export function reviewInvoiceAllocation(invoice, page) {
   for (const row of page.data) {
     if (!row || row.object !== "invoice_payment" || !validId(row.id,"inpay_") || seen.has(row.id) || row.invoice !== invoice.id || row.livemode !== true || row.currency !== invoice.currency) return hold("invalid_or_duplicate_allocation");
     seen.add(row.id);
-    if (row.status === "open" || row.status === "canceled") continue;
+    if (row.status === "open" || row.status === "canceled") {
+      if (row.amount_paid !== null && row.amount_paid !== 0) return hold("inconsistent_unpaid_allocation");
+      continue;
+    }
     if (row.status !== "paid") return hold("unknown_allocation_status");
     const intent = row.payment?.payment_intent;
     if (row.payment?.type !== "payment_intent" || !validId(intent,"pi_")) return hold("unsupported_payment_source");
