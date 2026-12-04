@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reviewInvoiceAllocation } from './invoice-allocation.mjs';
+import { reviewInvoiceAllocation, collectInvoicePaymentPages } from './invoice-allocation.mjs';
 function testReview(review, check) {
  const inv={id:"in_fixture",livemode:true,status:"paid",amount_paid:9900,currency:"usd"};
  const row={object:"invoice_payment",id:"inpay_fixture",invoice:inv.id,livemode:true,status:"paid",currency:"usd",amount_paid:9900,payment:{type:"payment_intent",payment_intent:"pi_fixture"}};
@@ -27,3 +27,41 @@ function testReview(review, check) {
  return cases.length;
 }
 console.log(`Passed ${testReview(reviewInvoiceAllocation, (ok,name)=>assert.ok(ok,name))} synthetic cases`);
+
+async function testPagination(collect,check){
+  const inv="in_fixture";
+  const row=id=>({object:"invoice_payment",id,invoice:inv,livemode:true});
+  const page=(data,has_more=false)=>({object:"list",url:"/v1/invoice_payments",data,has_more});
+  const a=row("inpay_a"),b=row("inpay_b");
+  let n=0;
+  const verify=(ok,label)=>{check(ok,label);n++};
+  const calls=[];
+  const good=await collect(inv,async params=>{calls.push(params);return calls.length===1?page([a],true):page([b]);});
+  verify(good.state==="pagination_candidate"&&good.page.data.length===2&&good.cashVerified===false,"two pages");
+  verify(calls.length===2&&calls[0].invoice===inv&&calls[0].limit===100&&!Object.hasOwn(calls[0],"starting_after")&&calls[1].invoice===inv&&calls[1].starting_after===a.id,"cursor and stable invoice filter");
+  const bad=[
+    ["duplicate", [page([a],true),page([a])],"invalid_or_duplicate_payment_page_row"],
+    ["foreign", [page([{...a,invoice:"in_other"}])],"invalid_or_duplicate_payment_page_row"],
+    ["test mode",[page([{...a,livemode:false}])],"invalid_or_duplicate_payment_page_row"],
+    ["wrong endpoint",[{...page([a]),url:"https://example.test"}],"invalid_invoice_payment_page"],
+    ["missing boolean",[{...page([a]),has_more:undefined}],"invalid_invoice_payment_page"],
+    ["empty continuing",[page([],true)],"invalid_invoice_payment_page"],
+    ["oversize",[page(Array.from({length:101},(_,i)=>row("inpay_"+i)))],"invalid_invoice_payment_page"],
+    ["malformed id",[page([row("pi_wrong")])],"invalid_or_duplicate_payment_page_row"],
+    ["partial fetch error",[page([a],true),null],"invoice_payment_page_unavailable"]
+  ];
+  for(const [label,pages,reason] of bad){
+    let i=0;
+    const r=await collect(inv,async()=>{const p=pages[i++];if(!p)throw Error("fixture error");return p;});
+    verify(r.reason===reason&&r.cashVerified===false&&!Object.hasOwn(r,"page"),label);
+  }
+  let readCount=0;
+  const capped=await collect(inv,async()=>page([row("inpay_"+(++readCount))],true));
+  verify(capped.reason==="invoice_payment_page_limit_exceeded"&&readCount===10&&!Object.hasOwn(capped,"page"),"bounded pages");
+  const invalid=await collect("cs_wrong",async()=>{throw Error("must not read")});
+  verify(invalid.reason==="invalid_pagination_request","invalid invoice");
+  const empty=await collect(inv,async()=>page([]));
+  verify(empty.state==="pagination_candidate"&&empty.page.data.length===0&&empty.cashVerified===false,"empty list is not cash");
+  return n;
+}
+console.log(`Passed ${await testPagination(collectInvoicePaymentPages, (ok,label)=>assert.ok(ok,label))} synthetic pagination assertions`);
