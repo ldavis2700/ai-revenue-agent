@@ -38,6 +38,10 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261112034920_paid_preparation_leases.sql
           psql -v ON_ERROR_STOP=1 -f tests/paid_preparation_leases.sql
           APEX_DISPOSABLE_POSTGRES=1 python3 tests/paid_preparation_concurrency.py
+      - name: Test invoice hold append-only isolation against disposable PostgreSQL
+        run: |
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203225500_stripe_invoice_reconciliation_holds.sql
+          psql -v ON_ERROR_STOP=1 -f tests/stripe_invoice_holds_schema.sql
   test:
     runs-on: ubuntu-latest
     steps:
