@@ -113,7 +113,7 @@
       <li>Repeat-customer offers</li>
       <li>Common-question responses</li>
     </ul>
-    <p class="muted">Own a contracting or local service company? See the <a href="/home-services">home-services version</a>.</p>
+    <p class="muted">Own a contracting or local service company? See the <a id="home-services-link" href="/home-services">home-services version</a>.</p>
 
     <section class="preview" aria-labelledby="free-tracker-title">
       <h2 id="free-tracker-title">Free customer inquiry tracker</h2>
@@ -193,6 +193,16 @@
   const params = new URLSearchParams(window.location.search);
   function campaignTag(name) {
     return (params.get(name) || '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80);
+  }
+  // Preserve bounded campaign labels only on this same-origin service link.
+  const homeServicesLink = document.getElementById('home-services-link');
+  const homeServicesCampaign = new URLSearchParams();
+  for (const key of ['utm_source', 'utm_medium', 'utm_campaign']) {
+    const clean = campaignTag(key);
+    if (clean) homeServicesCampaign.set(key, clean);
+  }
+  if (homeServicesLink && homeServicesCampaign.toString()) {
+    homeServicesLink.href = '/home-services?' + homeServicesCampaign.toString();
   }
   const campaign = [
     campaignTag('utm_source'),
