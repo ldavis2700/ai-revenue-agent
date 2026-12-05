@@ -5,6 +5,8 @@ customer-response worker, or the deployed site has been activated.
 """
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import unittest
 
 OFFER = Path(__file__).resolve().parents[1] / "sales" / "offer.html"
@@ -111,6 +113,33 @@ class PausedCheckoutOfferTests(unittest.TestCase):
         self.assertIn("replace(/[^a-zA-Z0-9._-]/g, '')", self.html)
         self.assertIn("slice(0, 80)", self.html)
         self.assertNotIn("homeServicesLink.href = window.location.search", self.html)
+
+    def test_campaign_fits_receiver_without_losing_campaign_name(self):
+        # Execute only the pure browser helper, with synthetic tags; no network.
+        start = self.html.index("  function boundedCampaign(")
+        end = self.html.index("  const campaign = boundedCampaign(", start)
+        helper = self.html[start:end]
+        self.assertIn("if (joined.length <= 120) return joined", helper)
+        self.assertIn("if (campaign) payload.campaign = campaign", self.html)
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node is needed for the pure JavaScript regression")
+        script = helper + """
+const assert = require('node:assert/strict');
+for (let s = 0; s <= 80; s++) for (let m = 0; m <= 80; m++) for (let c = 0; c <= 80; c++) {
+  const source = 's'.repeat(s), medium = 'm'.repeat(m), label = 'c'.repeat(c);
+  const original = [source, medium, label].filter(Boolean).join('/');
+  const actual = boundedCampaign(source, medium, label);
+  assert.ok(actual.length <= 120);
+  if (original.length <= 120) assert.equal(actual, original);
+  if (label) assert.ok(actual === label || actual.endsWith('/' + label));
+  if (source) assert.ok(actual.startsWith('s'));
+  if (medium) assert.ok(actual.includes('m'));
+}
+assert.equal(boundedCampaign('s'.repeat(80), 'm'.repeat(80), 'c'.repeat(80)),
+  's'.repeat(19) + '/' + 'm'.repeat(19) + '/' + 'c'.repeat(80));
+"""
+        subprocess.run([node, "-e", script], check=True, timeout=20)
 
     def test_home_service_review_example_is_voluntary_and_sentiment_neutral(self):
         home = (OFFER.parent / "home-services.html").read_text(encoding="utf-8")

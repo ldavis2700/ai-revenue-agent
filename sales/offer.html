@@ -204,11 +204,22 @@
   if (homeServicesLink && homeServicesCampaign.toString()) {
     homeServicesLink.href = '/home-services?' + homeServicesCampaign.toString();
   }
-  const campaign = [
+  function boundedCampaign(source, medium, label) {
+    const tags = [source, medium, label];
+    const joined = tags.filter(Boolean).join('/');
+    if (joined.length <= 120) return joined;
+    // Keep the complete sanitized campaign name; divide remaining space between source and medium.
+    const separators = tags.filter(Boolean).length - 1;
+    const remaining = 120 - label.length - separators;
+    const sourceBudget = Math.min(source.length, Math.max(Math.floor(remaining / 2), remaining - medium.length));
+    const mediumBudget = Math.min(medium.length, remaining - sourceBudget);
+    return [source.slice(0, sourceBudget), medium.slice(0, mediumBudget), label].filter(Boolean).join('/');
+  }
+  const campaign = boundedCampaign(
     campaignTag('utm_source'),
     campaignTag('utm_medium'),
     campaignTag('utm_campaign')
-  ].filter(Boolean).join('/');
+  );
   const form = document.getElementById('lead-form');
   const endpoint = form.dataset.leadEndpoint;
   const submit = document.getElementById('lead-submit');
