@@ -100,6 +100,18 @@ class PausedCheckoutOfferTests(unittest.TestCase):
         self.assertNotIn('checkout.stripe.com', home.lower())
         self.assertNotIn('buy.stripe.com', home.lower())
 
+    def test_offer_home_services_navigation_retains_only_bounded_campaign_labels(self):
+        self.assertIn('id="home-services-link" href="/home-services"', self.html)
+        self.assertIn("document.getElementById('home-services-link')", self.html)
+        self.assertIn("for (const key of ['utm_source', 'utm_medium', 'utm_campaign'])", self.html)
+        self.assertIn("const clean = campaignTag(key);", self.html)
+        self.assertIn("if (clean) homeServicesCampaign.set(key, clean);", self.html)
+        self.assertIn("if (homeServicesLink && homeServicesCampaign.toString())", self.html)
+        self.assertIn("homeServicesLink.href = '/home-services?' + homeServicesCampaign.toString();", self.html)
+        self.assertIn("replace(/[^a-zA-Z0-9._-]/g, '')", self.html)
+        self.assertIn("slice(0, 80)", self.html)
+        self.assertNotIn("homeServicesLink.href = window.location.search", self.html)
+
     def test_home_service_review_example_is_voluntary_and_sentiment_neutral(self):
         home = (OFFER.parent / "home-services.html").read_text(encoding="utf-8")
         self.assertIn("If you would like to, please share an honest review of your experience, whether positive or negative.", home)
