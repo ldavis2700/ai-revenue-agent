@@ -97,6 +97,32 @@ class SetupFulfillmentTests(unittest.TestCase):
         self.assertEqual(parsed['reason'], 'checkout_not_authorized_for_delivery')
         self.assertNotIn('checkout_url', parsed)
 
+    def test_malformed_kill_switch_blocks_setup_and_cli_checkout(self):
+        self.conn.execute("DELETE FROM events WHERE lead_id='buyer'")
+        self.conn.execute("INSERT INTO events VALUES ('buyer','affirmative_purchase_intent','{}','2026-01-02T00:00:00Z')")
+        for value in ('1', 'yes', 'invalid', '', 'true'):
+            with self.subTest(value=value):
+                item = self.actions(REVENUE_AGENT_KILL_SWITCH=value)[0]
+                self.assertEqual(item['action'], 'human_close')
+                self.assertIsNone(item['checkout_url'])
+                result = subprocess.check_output(
+                    [sys.executable, str(ROOT / 'scripts/checkout_link.py'), 'buyer'],
+                    env={**os.environ, 'CHECKOUT_URL_TEMPLATE': 'https://pay.example.test/{lead_id}',
+                         'DELIVERY_ENABLED': 'true', 'REVENUE_AGENT_EXECUTION_ENABLED': 'true',
+                         'REVENUE_AGENT_KILL_SWITCH': value}, text=True)
+                parsed = json.loads(result)
+                self.assertFalse(parsed['ready'])
+                self.assertNotIn('checkout_url', parsed)
+
+    def test_malformed_kill_switch_blocks_managed_checkout(self):
+        self.receipt()
+        self.conn.execute("INSERT INTO events VALUES ('buyer','managed_plan_interested','{}','2026-01-02T00:00:00Z')")
+        for value in ('1', 'yes', 'invalid', '', 'true'):
+            with self.subTest(value=value):
+                item = self.actions(REVENUE_AGENT_KILL_SWITCH=value)[0]
+                self.assertEqual(item['action'], 'human_close_managed')
+                self.assertIsNone(item['checkout_url'])
+
     def test_opt_out_preserves_internal_obligation_but_blocks_upsell(self):
         self.conn.execute("UPDATE leads SET contact_allowed=0")
         self.conn.execute("INSERT INTO events VALUES ('buyer','opt_out','{}','2026-01-02T00:00:00Z')")
