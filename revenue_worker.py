@@ -90,7 +90,7 @@ class RevenueWorker:
 
     def paused(self):
         return (self.pause_file.exists()
-                or os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').lower() == 'true')
+                or os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').strip().lower() != 'false')
 
     def heartbeat(self, state, stage=None):
         with self.connect() as db:
