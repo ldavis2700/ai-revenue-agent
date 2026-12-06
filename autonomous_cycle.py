@@ -17,7 +17,7 @@ from dispatch_recovery import dispatch_actions
 
 DB_PATH = os.getenv("REVENUE_DB_PATH", "/files/data/revenue_agent.db")
 AUTONOMY_ENABLED = os.getenv("CONSENTED_INBOUND_AUTOMATION_ENABLED", "true").lower() == "true"
-KILL_SWITCH = os.getenv("REVENUE_AGENT_KILL_SWITCH", "false").lower() == "true"
+KILL_SWITCH = os.getenv("REVENUE_AGENT_KILL_SWITCH", "false").strip().lower() != "false"
 MAX_DISPATCH = max(0, int(os.getenv("CONSENTED_INBOUND_PER_RUN_CAP", "5")))
 OWNED_INBOUND_SOURCE = "owned_inbound_opt_in"
 AUTONOMOUS_ACTIONS = {"send_initial", "send_followup", "send_checkout", "send_managed_checkout"}
