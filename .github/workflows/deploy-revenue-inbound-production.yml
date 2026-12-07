@@ -71,6 +71,47 @@ jobs:
           grep -F '"affirmative_contact_consent_required"' /tmp/inbound-consent.json
           grep -F '"privacy_acknowledgement_required"' /tmp/inbound-consent.json
 
+      - name: Verify live problem validation without creating leads
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const endpoint = `https://${process.env.SUPABASE_PROJECT_ID}.supabase.co/functions/v1/revenue-inbound`;
+          const problemError = 'problem_description_12_to_1000_characters_required';
+          const cases = [
+            ['missing', undefined, true],
+            ['empty', '', true],
+            ['short', 'x'.repeat(11), true],
+            ['long', 'x'.repeat(1001), true],
+            ['number', 123456789012, true],
+            ['lower boundary', 'x'.repeat(12), false],
+            ['upper boundary', 'x'.repeat(1000), false],
+          ];
+          for (const origin of [process.env.ALLOWED_ORIGIN, 'https://apex-content-worker-production.up.railway.app']) {
+            for (const [label, pain_point, invalid] of cases) {
+              // Independent rejection conditions are deliberately present even for valid lengths.
+              const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', origin },
+                body: JSON.stringify({ pain_point, contact_consent: false, privacy_acknowledged: false }),
+                redirect: 'error',
+                signal: AbortSignal.timeout(15000),
+              });
+              assert.equal(response.status, 422, label);
+              assert.equal(response.headers.get('access-control-allow-origin'), origin, label);
+              const body = await response.json();
+              assert.equal(body.accepted, false, label);
+              assert.ok(Array.isArray(body.errors), label);
+              for (const required of ['valid_contact_email_required', 'company_name_required', 'affirmative_contact_consent_required', 'privacy_acknowledgement_required']) {
+                assert.ok(body.errors.includes(required), `${label}: missing ${required}`);
+              }
+              assert.equal(body.errors.includes(problemError), invalid, label);
+              console.log(`Rejected safely: ${origin} / ${label}`);
+            }
+          }
+          NODE
+
       - name: Record deployed commit
         run: |
           {
@@ -81,4 +122,5 @@ jobs:
             echo "- Project: \`${SUPABASE_PROJECT_ID}\`"
             echo "- Origin enforcement: passed"
             echo "- Consent enforcement: passed"
+            echo "- Problem validation and boundary checks: passed (both owned origins; no valid lead submitted)"
           } >> "$GITHUB_STEP_SUMMARY"
