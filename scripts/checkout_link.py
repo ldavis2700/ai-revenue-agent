@@ -2,12 +2,16 @@
 """Generate a checkout URL without hard-coding processor credentials.
 
 Set CHECKOUT_URL_TEMPLATE in the runtime environment, for example a hosted payment
-link template containing {lead_id}, {email}, {amount}, and {offer} placeholders.
+link template containing {lead_id}, {amount}, and {offer} placeholders.
+Email interpolation is prohibited.
 """
 import argparse
 import json
 import os
-import urllib.parse
+try:
+    from .checkout_privacy import render_checkout_template
+except ImportError:
+    from checkout_privacy import render_checkout_template
 
 DEFAULT_AMOUNT = os.getenv('OFFER_PRICE', '100')
 DEFAULT_OFFER = os.getenv('OFFER_NAME', 'AI Customer Response System')
@@ -34,16 +38,10 @@ def main():
         print(json.dumps({'ready': False, 'reason': 'checkout_not_authorized_for_delivery'}))
         return
 
-    values = {
-        'lead_id': urllib.parse.quote(args.lead_id, safe=''),
-        'email': urllib.parse.quote(args.email, safe=''),
-        'amount': urllib.parse.quote(str(args.amount), safe=''),
-        'offer': urllib.parse.quote(args.offer, safe=''),
-    }
-    try:
-        url = template.format(**values)
-    except KeyError as exc:
-        raise SystemExit(f'Unsupported checkout template placeholder: {exc}')
+    url = render_checkout_template(template, args.lead_id, args.amount, args.offer)
+    if url is None:
+        print(json.dumps({'ready': False, 'reason': 'unsafe_checkout_template'}))
+        return
 
     print(json.dumps({
         'ready': True,
