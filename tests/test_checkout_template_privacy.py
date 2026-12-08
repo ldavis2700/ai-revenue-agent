@@ -36,6 +36,22 @@ class CheckoutPrivacyTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertIsNone(render_checkout_template(template, LEAD['id'], '100', 'Customer Response'))
 
+    def test_static_authority_and_valid_port(self):
+        for template in [
+            'https://{lead_id}.example.test/pay',
+            'https://{amount}.example.test/pay',
+            'https://pay.example.test:bad/pay',
+            'https://pay.example.test:65536/pay',
+            'https://pay.example.test\\other.test/pay',
+            'https://pay.example.test:/pay',
+            'https://pay.example.test:0/pay',
+            'https://pay%2eexample.test/pay',
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(render_checkout_template(template, LEAD['id'], '100', 'Setup'))
+        valid = 'https://pay.example.test:443/pay'
+        self.assertEqual(render_checkout_template(valid, LEAD['id'], '100', 'Setup'), valid)
+
     def test_planner_setup_and_managed_use_same_gate(self):
         with patch.dict(os.environ, FLAGS, clear=True):
             for amount, offer in [('100', 'Setup'), ('99', 'Managed')]:
