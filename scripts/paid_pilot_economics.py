@@ -38,3 +38,26 @@ def plan_pilot(*, price_cents, fee_bps, fixed_fee_cents, tools_cents,
         'evidence_status': 'projected_not_collected',
         'execution_gate': 'planning_only',
     }
+
+
+def draft_intake_cost_fields(existing, **cost_inputs):
+    """Return projection fields only, without mutating or authorizing intake.
+
+    Existing cost fields must agree; do not add fees a second time or silently
+    replace a prior estimate. The caller still needs all intake evidence and
+    approval gates. Never use these values as receipt or actual cost fields.
+    """
+    if type(existing) is not dict:
+        raise ValueError('existing_intake_invalid')
+    plan = plan_pilot(**cost_inputs)
+    minutes = plan['total_labor_minutes']
+    if not 1 <= minutes <= 600_000:
+        raise ValueError('human_operating_hours_invalid')
+    fields = {key: plan[key] for key in ('contract_value_cents',
+              'delivery_cost_cents', 'inference_cost_cents', 'cac_cents')}
+    fields['human_operating_hours'] = minutes / 60
+    for key, value in fields.items():
+        if key in existing and (type(existing[key]) not in (int, float)
+                                or existing[key] != value):
+            raise ValueError(f'{key}_conflict')
+    return fields
