@@ -113,6 +113,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_free_delivery_policy.py' -v
           python -m unittest discover -s tests -p 'test_revenue_worker.py' -v
           python -m unittest discover -s tests -p 'test_opportunity_intake.py' -v
+          python -m unittest discover -s tests -p 'test_paid_pilot*.py' -v
           python -m unittest discover -s tests -p 'test_consignment_payout.py' -v
           python -m unittest discover -s tests -p 'test_notification_audit.py' -v
           python -m unittest discover -s tests -p 'test_setup_fulfillment.py' -v
