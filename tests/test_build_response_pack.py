@@ -46,6 +46,21 @@ class ResponsePackTests(unittest.TestCase):
                     write_pack(bad, out)
                 self.assertFalse(out.exists())
 
+    def test_unicode_line_separators_and_controls_rejected(self):
+        for field in self.profile:
+            for separator in ('\x85', '\u2028', '\u2029', '\x80', '\x9f'):
+                with self.subTest(field=field, separator=repr(separator)):
+                    with tempfile.TemporaryDirectory() as root:
+                        out = Path(root) / 'pack'
+                        with self.assertRaisesRegex(ValueError, 'single-line text'):
+                            write_pack({**self.profile, field: 'A' + separator + 'B'}, out)
+                        self.assertFalse(out.exists())
+
+    def test_normal_unicode_business_text_remains_supported(self):
+        self.profile['company'] = 'Café — 清潔 — تنظيف'
+        page = build_files(self.profile)['response-pack.html'].decode()
+        self.assertIn(self.profile['company'], page)
+
     def test_existing_output_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as root:
             out = Path(root) / 'pack'
