@@ -52,6 +52,19 @@ class CheckoutPrivacyTests(unittest.TestCase):
         valid = 'https://pay.example.test:443/pay'
         self.assertEqual(render_checkout_template(valid, LEAD['id'], '100', 'Setup'), valid)
 
+    def test_imported_reference_shape(self):
+        template = BASE + '?lead={lead_id}'
+        for ref in ['synthetic@example.test', 'synthetic%40example.test',
+                    'synthetic%2540example.test', 'a b', 'a\nb', '', None,
+                    'x' * 201, 123, 'a?b', 'a#b']:
+            with self.subTest(ref=ref):
+                self.assertIsNone(render_checkout_template(template, ref, '100', 'Setup'))
+        for ref in ['opaque/id', 'a123b456c789d012',
+                    '11b11111-2222-4333-8444-555555555555', 'x_y.z~1']:
+            with self.subTest(ref=ref):
+                self.assertIsNotNone(render_checkout_template(template, ref, '100', 'Setup'))
+        self.assertEqual(render_checkout_template(BASE, 'synthetic@example.test', '100', 'Setup'), BASE)
+
     def test_planner_setup_and_managed_use_same_gate(self):
         with patch.dict(os.environ, FLAGS, clear=True):
             for amount, offer in [('100', 'Setup'), ('99', 'Managed')]:
