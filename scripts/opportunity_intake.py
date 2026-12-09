@@ -872,7 +872,7 @@ def normalize(payload, *, now=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
     # Legacy payout_cents remains the proposal price ceiling. Net estimates
     # are separate and may only reduce the expected-value score.
     estimated_net_payout_cents = finite_number(
-        payload, "estimated_net_payout_cents", minimum=0,
+        payload, "estimated_net_payout_cents", minimum=1,
         maximum=payout_cents, required=False)
     if estimated_net_payout_cents is not None and (
             not estimated_net_payout_cents.is_integer()
@@ -883,6 +883,12 @@ def normalize(payload, *, now=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
         payload, "economic_value_cents", minimum=0, required=False)
     delivery_cost_cents = finite_number(
         payload, "delivery_cost_cents", minimum=0, required=False)
+    # The planner includes transaction fees in delivery cost. Reject direct
+    # intake payloads that omit even the minimum fee implied by net payout;
+    # otherwise gross-based contribution would overstate profitability.
+    if (estimated_net_payout_cents is not None
+            and (delivery_cost_cents or 0) < payout_cents - estimated_net_payout_cents):
+        raise ValueError("estimated_net_payout_fee_cost_uncovered")
     inference_cost_cents = finite_number(
         payload, "inference_cost_cents", minimum=0, required=False)
     cac_cents = finite_number(payload, "cac_cents", minimum=0, required=False)
