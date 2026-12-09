@@ -89,5 +89,17 @@ class InboundLeadTests(unittest.TestCase):
                 self.assertEqual(db.execute(
                     'SELECT COUNT(*) FROM inbound_intake_audit').fetchone()[0], 2)
 
+    def test_server_controlled_consent_version(self):
+        base = {'email': 'buyer@example.test', 'company': 'Buyer Co',
+                'contact_consent': True, 'privacy_acknowledged': True}
+        for payload in (base, {**base, 'consent_version': 'contact-v1'}):
+            lead, errors = capture_inbound_lead.normalize(payload)
+            self.assertEqual(errors, [])
+            self.assertEqual(lead['metadata']['consent_version'], 'contact-v1')
+        for version in (None, '', ' contact-v1 ', 'contact-v2', 1, {}, ['contact-v1']):
+            lead, errors = capture_inbound_lead.normalize({**base, 'consent_version': version})
+            self.assertIsNone(lead)
+            self.assertEqual(errors, ['unsupported_consent_version'])
+
 if __name__ == '__main__':
     unittest.main()
