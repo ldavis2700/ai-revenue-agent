@@ -1293,6 +1293,41 @@ class OpportunityIntakeTests(unittest.TestCase):
         self.assertEqual(sum(x["amount_cents"] for x in artifact["milestones"]), 100000)
         self.assertEqual(evidence, "proposal:" + first["proposal_id"])
 
+    def test_estimated_net_payout_does_not_change_gross_proposal_ceiling(self):
+        # Synthetic local ledger only: preparing a draft grants no submission authority.
+        result = opportunity_intake.ingest([
+            candidate(estimated_net_payout_cents=85000)
+        ], now=NOW)
+        opportunity_id = result["opportunities"][0]["id"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "opportunities.db")
+            opportunity_intake.persist(result, path, now=NOW)
+            with self.assertRaisesRegex(ValueError, "price_exceeds_opportunity_payout"):
+                opportunity_intake.prepare_proposal(
+                    path, opportunity_id, self.proposal(
+                        price_cents=100001, milestones=[{
+                            "title": "Above ceiling", "deliverable": "Work",
+                            "amount_cents": 100001, "due_days": 7,
+                        }]), now=NOW)
+            with sqlite3.connect(path) as connection:
+                self.assertEqual(connection.execute(
+                    "SELECT COUNT(*) FROM proposal_artifacts").fetchone()[0], 0)
+                self.assertEqual(connection.execute(
+                    "SELECT pipeline_state FROM opportunities").fetchone()[0], "qualified")
+            first = opportunity_intake.prepare_proposal(
+                path, opportunity_id, self.proposal(), now=NOW)
+            again = opportunity_intake.prepare_proposal(
+                path, opportunity_id, self.proposal(), now=NOW)
+            with sqlite3.connect(path) as connection:
+                artifact = json.loads(connection.execute(
+                    "SELECT artifact_json FROM proposal_artifacts").fetchone()[0])
+                state = connection.execute(
+                    "SELECT pipeline_state FROM opportunities").fetchone()[0]
+            self.assertTrue(first["changed"])
+            self.assertFalse(again["changed"])
+            self.assertEqual(artifact["price_cents"], 100000)
+            self.assertEqual(state, "proposal_ready")
+
     def test_proposal_rejects_unpriced_unbalanced_or_unverified_content(self):
         result = opportunity_intake.ingest([candidate()], now=NOW)
         opportunity_id = result["opportunities"][0]["id"]
