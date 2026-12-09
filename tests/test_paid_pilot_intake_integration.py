@@ -18,7 +18,7 @@ def synthetic_candidate():
     # Neither is an actual payment, and no submission is authorized.
     return dict(source="synthetic-test", external_id="offline-pilot-1",
                 title="Fictional bounded workflow pilot",
-                observed_at=NOW.isoformat(), payout_cents=25500,
+                observed_at=NOW.isoformat(), payout_cents=30000,
                 currency="USD", effort_hours=3, time_to_cash_days=7,
                 buyer_intent=0.8, win_probability=0.5,
                 execution_confidence=0.9, payment_risk=0.2,
@@ -35,7 +35,8 @@ class PaidPilotIntakeIntegrationTests(unittest.TestCase):
         item = opportunity_intake.normalize({**raw, **fields}, now=NOW)
         plan = plan_pilot(**COSTS)
         self.assertEqual(item["contract_value_cents"], 30000)
-        self.assertEqual(item["payout_cents"], 25500)
+        self.assertEqual(item["payout_cents"], 30000)
+        self.assertEqual(item["estimated_net_payout_cents"], 25500)
         self.assertEqual(item["unit_economics"]["projected_contribution_cents"],
                          plan["projected_contribution_cents"])
         self.assertEqual(item["unit_economics"]["projected_contribution_cents"], 16000)
@@ -57,6 +58,12 @@ class PaidPilotIntakeIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "contract_value_cents_conflict"):
             draft_intake_cost_fields(raw, **COSTS)
         self.assertEqual(raw["contract_value_cents"], 29999)
+
+    def test_net_amount_cannot_replace_gross_authorization_ceiling(self):
+        raw = dict(synthetic_candidate(), payout_cents=25500)
+        with self.assertRaisesRegex(ValueError, "^payout_cents_conflict$"):
+            draft_intake_cost_fields(raw, **COSTS)
+        self.assertEqual(raw["payout_cents"], 25500)
 
     def test_payment_rail_gate_survives_cost_enrichment(self):
         raw = dict(synthetic_candidate(), payment_rail_clear=False)
