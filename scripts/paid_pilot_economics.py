@@ -50,6 +50,16 @@ def draft_intake_cost_fields(existing, **cost_inputs):
     if type(existing) is not dict:
         raise ValueError('existing_intake_invalid')
     plan = plan_pilot(**cost_inputs)
+    # Intake payout is the estimated amount after transaction fees, not gross
+    # contract value, profit, or collected cash. Reject inconsistent estimates.
+    if 'payout_cents' in existing:
+        fee = ((cost_inputs['price_cents'] * cost_inputs['fee_bps'] + 9999)
+               // 10_000 + cost_inputs['fixed_fee_cents'])
+        expected_payout = cost_inputs['price_cents'] - fee
+        payout = existing['payout_cents']
+        if (type(payout) is not int or expected_payout <= 0
+                or payout != expected_payout):
+            raise ValueError('payout_cents_conflict')
     minutes = plan['total_labor_minutes']
     if not 1 <= minutes <= 600_000:
         raise ValueError('human_operating_hours_invalid')
