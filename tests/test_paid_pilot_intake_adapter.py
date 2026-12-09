@@ -14,7 +14,8 @@ class IntakeCostFieldsTests(unittest.TestCase):
         f = draft_intake_cost_fields({}, **self.base)
         self.assertEqual(f, dict(contract_value_cents=30000,
                                 delivery_cost_cents=12500, inference_cost_cents=0,
-                                cac_cents=1500, human_operating_hours=3.0))
+                                cac_cents=1500, human_operating_hours=3.0,
+                                estimated_net_payout_cents=25500))
         self.assertEqual(f['contract_value_cents'] - sum(f[k] for k in
                          ('delivery_cost_cents', 'inference_cost_cents', 'cac_cents')),
                          plan_pilot(**self.base)['projected_contribution_cents'])
@@ -49,17 +50,21 @@ class IntakeCostFieldsTests(unittest.TestCase):
             draft_intake_cost_fields(None, **self.base)
 
     def test_estimated_payout_must_match_net_of_fees(self):
-        existing = {'payout_cents': 25500}
+        existing = {'payout_cents': 30000, 'estimated_net_payout_cents': 25500}
         self.assertEqual(draft_intake_cost_fields(existing, **self.base)
-                         ['contract_value_cents'], 30000)
-        self.assertEqual(existing, {'payout_cents': 25500})
+                         ['estimated_net_payout_cents'], 25500)
+        self.assertEqual(existing, {'payout_cents': 30000, 'estimated_net_payout_cents': 25500})
+        for payout in (25500, 29999, 30001, True, 30000.0, None):
+            with self.subTest(payout=payout), self.assertRaisesRegex(
+                    ValueError, '^payout_cents_conflict$'):
+                draft_intake_cost_fields({'payout_cents': payout}, **self.base)
         for payout in (30000, 25499, 25501, True, 25500.0, None):
             with self.subTest(payout=payout), self.assertRaisesRegex(
-                    ValueError, 'payout_cents_conflict'):
-                draft_intake_cost_fields({'payout_cents': payout}, **self.base)
+                    ValueError, 'estimated_net_payout_cents_conflict'):
+                draft_intake_cost_fields({'estimated_net_payout_cents': payout}, **self.base)
         self.assertEqual(draft_intake_cost_fields(
-            {'payout_cents': 25385}, **(self.base | {'fixed_fee_cents': 115}))
-                         ['delivery_cost_cents'], 12615)
+            {'payout_cents': 30000, 'estimated_net_payout_cents': 25385},
+            **(self.base | {'fixed_fee_cents': 115}))['delivery_cost_cents'], 12615)
 
     def test_normalized_projection_remains_distinct_from_payout(self):
         # Exercise the actual intake normalizer, not a duplicate formula.
@@ -75,7 +80,7 @@ class IntakeCostFieldsTests(unittest.TestCase):
             "title": "Synthetic workflow pilot",
             "observed_at": (now - timedelta(hours=1)).isoformat(),
             "expires_at": (now + timedelta(days=7)).isoformat(),
-            "payout_cents": 25500,
+            "payout_cents": 30000,
             "currency": "usd",
             "effort_hours": 3,
             "time_to_cash_days": 7,
@@ -91,7 +96,15 @@ class IntakeCostFieldsTests(unittest.TestCase):
         fields = draft_intake_cost_fields(payload, **self.base)
         normalized = opportunity_intake.normalize(payload | fields, now=now)
         self.assertEqual(payload, original)
-        self.assertEqual(normalized["payout_cents"], 25500)
+        self.assertEqual(normalized["payout_cents"], 30000)
+        self.assertEqual(normalized["estimated_net_payout_cents"], 25500)
+        legacy = opportunity_intake.normalize(payload, now=now)
+        self.assertNotIn("estimated_net_payout_cents", legacy)
+        self.assertLess(opportunity_intake.score(normalized)[1]["expected_value"],
+                        opportunity_intake.score(legacy)[1]["expected_value"])
+        for net in (30001, -1, 25500.5, True):
+            with self.subTest(net=net), self.assertRaises(ValueError):
+                opportunity_intake.normalize(payload | {"estimated_net_payout_cents": net}, now=now)
         self.assertEqual(normalized["contract_value_cents"], 30000)
         self.assertEqual(normalized["unit_economics"]["projected_contribution_cents"], 16000)
         self.assertEqual(normalized["unit_economics"]["evidence_status"], "projected_not_collected")
