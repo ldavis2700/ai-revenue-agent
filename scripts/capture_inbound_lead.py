@@ -8,6 +8,8 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 
+CONTACT_CONSENT_VERSION = 'contact-v1'
+
 DB_PATH = os.getenv('REVENUE_DB_PATH', '/files/data/revenue_agent.db')
 
 
@@ -36,6 +38,8 @@ def normalize(payload):
         errors.append('affirmative_contact_consent_required')
     if not privacy:
         errors.append('privacy_acknowledgement_required')
+    if 'consent_version' in payload and payload['consent_version'] != CONTACT_CONSENT_VERSION:
+        errors.append('unsupported_consent_version')
     if errors:
         return None, errors
 
@@ -55,7 +59,7 @@ def normalize(payload):
         'source': 'owned_inbound_opt_in',
         'metadata': {
             'consent_recorded_at': now_iso(),
-            'consent_version': str(payload.get('consent_version') or 'contact-v1'),
+            'consent_version': CONTACT_CONSENT_VERSION,
             'campaign': str(payload.get('campaign') or '').strip(),
         },
     }, []
