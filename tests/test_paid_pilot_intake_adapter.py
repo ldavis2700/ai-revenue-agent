@@ -47,3 +47,16 @@ class IntakeCostFieldsTests(unittest.TestCase):
         self.assertNotIn('net_collected_cents', f)
         with self.assertRaises(ValueError):
             draft_intake_cost_fields(None, **self.base)
+
+    def test_estimated_payout_must_match_net_of_fees(self):
+        existing = {'payout_cents': 25500}
+        self.assertEqual(draft_intake_cost_fields(existing, **self.base)
+                         ['contract_value_cents'], 30000)
+        self.assertEqual(existing, {'payout_cents': 25500})
+        for payout in (30000, 25499, 25501, True, 25500.0, None):
+            with self.subTest(payout=payout), self.assertRaisesRegex(
+                    ValueError, 'payout_cents_conflict'):
+                draft_intake_cost_fields({'payout_cents': payout}, **self.base)
+        self.assertEqual(draft_intake_cost_fields(
+            {'payout_cents': 25385}, **(self.base | {'fixed_fee_cents': 115}))
+                         ['delivery_cost_cents'], 12615)
