@@ -1293,10 +1293,24 @@ class OpportunityIntakeTests(unittest.TestCase):
         self.assertEqual(sum(x["amount_cents"] for x in artifact["milestones"]), 100000)
         self.assertEqual(evidence, "proposal:" + first["proposal_id"])
 
+    def test_estimated_net_payout_requires_fee_cost_coverage(self):
+        # Net payout is a projection, but its implied fees cannot disappear
+        # from gross-based contribution calculations.
+        for overrides in (
+                {"estimated_net_payout_cents": 85000},
+                {"estimated_net_payout_cents": 85000, "delivery_cost_cents": 14999},
+                {"estimated_net_payout_cents": 0, "delivery_cost_cents": 100000}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                opportunity_intake.normalize(candidate(**overrides), now=NOW)
+        item = opportunity_intake.normalize(candidate(
+            estimated_net_payout_cents=85000, delivery_cost_cents=15000), now=NOW)
+        self.assertEqual(item["unit_economics"]["projected_contribution_cents"], 85000)
+        self.assertEqual(item["unit_economics"]["evidence_status"], "projected_not_collected")
+
     def test_estimated_net_payout_does_not_change_gross_proposal_ceiling(self):
         # Synthetic local ledger only: preparing a draft grants no submission authority.
         result = opportunity_intake.ingest([
-            candidate(estimated_net_payout_cents=85000)
+            candidate(estimated_net_payout_cents=85000, delivery_cost_cents=15000)
         ], now=NOW)
         opportunity_id = result["opportunities"][0]["id"]
         with tempfile.TemporaryDirectory() as directory:
