@@ -194,3 +194,13 @@ test("public intake rejects malformed JSON and invalid UTF-8", async () => {
     ok: false, status: 400, error: "invalid_json",
   });
 });
+
+
+test("rejects unsupported explicitly supplied consent versions, preserves legacy omission", () => {
+  const base = { email: "buyer@example.test", company: "Buyer Co", pain_point: "Need help with inquiry replies.", contact_consent: true, privacy_acknowledged: true };
+  assert.deepEqual(normalizeLeadPayload(base).errors, []);
+  assert.deepEqual(normalizeLeadPayload({ ...base, consent_version: "contact-v1" }).errors, []);
+  for (const consent_version of [null, "", " contact-v1 ", "contact-v2", 1, {}, ["contact-v1"]]) {
+    assert.deepEqual(normalizeLeadPayload({ ...base, consent_version }).errors, ["unsupported_consent_version"]);
+  }
+});
