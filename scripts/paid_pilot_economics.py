@@ -50,22 +50,29 @@ def draft_intake_cost_fields(existing, **cost_inputs):
     if type(existing) is not dict:
         raise ValueError('existing_intake_invalid')
     plan = plan_pilot(**cost_inputs)
-    # Intake payout is the estimated amount after transaction fees, not gross
-    # contract value, profit, or collected cash. Reject inconsistent estimates.
-    if 'payout_cents' in existing:
-        fee = ((cost_inputs['price_cents'] * cost_inputs['fee_bps'] + 9999)
-               // 10_000 + cost_inputs['fixed_fee_cents'])
-        expected_payout = cost_inputs['price_cents'] - fee
-        payout = existing['payout_cents']
-        if (type(payout) is not int or expected_payout <= 0
-                or payout != expected_payout):
-            raise ValueError('payout_cents_conflict')
+    # Retain the existing gross price ceiling; never substitute a net estimate
+    # for payout_cents, which is also the proposal authorization boundary.
+    gross = cost_inputs['price_cents']
+    fee = ((gross * cost_inputs['fee_bps'] + 9999)
+           // 10_000 + cost_inputs['fixed_fee_cents'])
+    expected_payout = gross - fee
+    if expected_payout <= 0:
+        raise ValueError('estimated_net_payout_cents_invalid')
+    if 'payout_cents' in existing and (
+            type(existing['payout_cents']) is not int
+            or existing['payout_cents'] != gross):
+        raise ValueError('payout_cents_conflict')
+    if 'estimated_net_payout_cents' in existing and (
+            type(existing['estimated_net_payout_cents']) is not int
+            or existing['estimated_net_payout_cents'] != expected_payout):
+        raise ValueError('estimated_net_payout_cents_conflict')
     minutes = plan['total_labor_minutes']
     if not 1 <= minutes <= 600_000:
         raise ValueError('human_operating_hours_invalid')
     fields = {key: plan[key] for key in ('contract_value_cents',
               'delivery_cost_cents', 'inference_cost_cents', 'cac_cents')}
     fields['human_operating_hours'] = minutes / 60
+    fields['estimated_net_payout_cents'] = expected_payout
     for key, value in fields.items():
         if key in existing and (type(existing[key]) not in (int, float)
                                 or existing[key] != value):
