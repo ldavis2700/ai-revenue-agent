@@ -869,6 +869,16 @@ def normalize(payload, *, now=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
     time_to_cash_days = finite_number(payload, "time_to_cash_days", minimum=0, maximum=3650)
     contract_value_cents = finite_number(
         payload, "contract_value_cents", minimum=1, required=False)
+    # Legacy payout_cents remains the proposal price ceiling. Net estimates
+    # are separate and may only reduce the expected-value score.
+    estimated_net_payout_cents = finite_number(
+        payload, "estimated_net_payout_cents", minimum=0,
+        maximum=payout_cents, required=False)
+    if estimated_net_payout_cents is not None and (
+            not estimated_net_payout_cents.is_integer()
+            or (contract_value_cents is not None
+                and contract_value_cents != payout_cents)):
+        raise ValueError("estimated_net_payout_cents_invalid")
     economic_value_cents = finite_number(
         payload, "economic_value_cents", minimum=0, required=False)
     delivery_cost_cents = finite_number(
@@ -1196,6 +1206,8 @@ def normalize(payload, *, now=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
         normalized["compliance_risk"] = 0.5
     if normalized["reusable_ip_potential"] is None:
         normalized["reusable_ip_potential"] = normalized["reuse_value"]
+    if estimated_net_payout_cents is not None:
+        normalized["estimated_net_payout_cents"] = int(estimated_net_payout_cents)
     normalized["unit_economics"] = projected_unit_economics(normalized)
     return normalized
 
@@ -1255,7 +1267,9 @@ def screen(opportunity):
 
 def score(opportunity):
     """Return a bounded doctrine-aligned 0-100 score with explicit components."""
-    expected_value = opportunity["payout_cents"] * opportunity["win_probability"]
+    expected_value = opportunity.get(
+        "estimated_net_payout_cents", opportunity["payout_cents"]
+    ) * opportunity["win_probability"]
     dollars_per_hour = expected_value / 100 / opportunity["effort_hours"]
     value_score = min(dollars_per_hour / 100, 1)
     speed_score = max(0, 1 - opportunity["time_to_cash_days"] / 60)
