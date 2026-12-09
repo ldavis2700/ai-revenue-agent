@@ -1273,9 +1273,14 @@ def screen(opportunity):
 
 def score(opportunity):
     """Return a bounded doctrine-aligned 0-100 score with explicit components."""
-    expected_value = opportunity.get(
+    value_basis = opportunity.get(
         "estimated_net_payout_cents", opportunity["payout_cents"]
-    ) * opportunity["win_probability"]
+    )
+    # Explicit net estimates are normalized against gross contract value,\n    # with their transaction fee already included in delivery costs. Use\n    # contribution without subtracting the fee twice; preserve legacy bids.\n    if "estimated_net_payout_cents" in opportunity:
+        value_basis = max(0, min(
+            value_basis, opportunity["unit_economics"]["projected_contribution_cents"]
+        ))
+    expected_value = value_basis * opportunity["win_probability"]
     dollars_per_hour = expected_value / 100 / opportunity["effort_hours"]
     value_score = min(dollars_per_hour / 100, 1)
     speed_score = max(0, 1 - opportunity["time_to_cash_days"] / 60)
