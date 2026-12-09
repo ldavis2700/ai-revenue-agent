@@ -45,6 +45,29 @@ class PaidPilotIntakeIntegrationTests(unittest.TestCase):
         self.assertEqual(opportunity_intake.action_mode(item), "prepare_only")
         self.assertFalse(item["submission_authorized"])
 
+    def test_expected_value_uses_contribution_not_net_payout(self):
+        raw = synthetic_candidate()
+        low = opportunity_intake.normalize(
+            {**raw, **draft_intake_cost_fields(raw, **COSTS)}, now=NOW)
+        expensive = dict(COSTS, tools_cents=15500)
+        high = opportunity_intake.normalize(
+            {**raw, **draft_intake_cost_fields(raw, **expensive)}, now=NOW)
+        self.assertEqual(low["estimated_net_payout_cents"],
+                         high["estimated_net_payout_cents"])
+        self.assertEqual(high["unit_economics"]["projected_contribution_cents"], 1000)
+        _, low_components = opportunity_intake.score(low)
+        _, high_components = opportunity_intake.score(high)
+        self.assertEqual(low_components["expected_value"], 2.13)
+        self.assertEqual(high_components["expected_value"], 0.13)
+        self.assertEqual(opportunity_intake.action_mode(low), "prepare_only")
+        self.assertEqual(opportunity_intake.action_mode(high), "prepare_only")
+
+    def test_legacy_payout_ranking_is_preserved(self):
+        item = opportunity_intake.normalize(synthetic_candidate(), now=NOW)
+        self.assertNotIn("estimated_net_payout_cents", item)
+        _, components = opportunity_intake.score(item)
+        self.assertEqual(components["expected_value"], 4.0)
+
     def test_unprofitable_pilot_is_rejected_by_real_screen(self):
         raw = synthetic_candidate()
         costs = dict(COSTS, tools_cents=30000)
