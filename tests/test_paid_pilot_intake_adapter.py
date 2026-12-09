@@ -60,3 +60,41 @@ class IntakeCostFieldsTests(unittest.TestCase):
         self.assertEqual(draft_intake_cost_fields(
             {'payout_cents': 25385}, **(self.base | {'fixed_fee_cents': 115}))
                          ['delivery_cost_cents'], 12615)
+
+    def test_normalized_projection_remains_distinct_from_payout(self):
+        # Exercise the actual intake normalizer, not a duplicate formula.
+        # This is a planning fixture, not evidence of a buyer or funding.
+        from datetime import datetime, timedelta, timezone
+        from scripts import opportunity_intake
+
+        now = datetime(2026, 12, 8, 20, 0, tzinfo=timezone.utc)
+        payload = {
+            "source": "permitted-marketplace",
+            "external_id": "synthetic-paid-pilot",
+            "url": "https://example.com/jobs/synthetic-paid-pilot",
+            "title": "Synthetic workflow pilot",
+            "observed_at": (now - timedelta(hours=1)).isoformat(),
+            "expires_at": (now + timedelta(days=7)).isoformat(),
+            "payout_cents": 25500,
+            "currency": "usd",
+            "effort_hours": 3,
+            "time_to_cash_days": 7,
+            "buyer_intent": 0.9,
+            "win_probability": 0.7,
+            "execution_confidence": 0.95,
+            "payment_risk": 0.1,
+            "reuse_value": 0.8,
+            "recurring_value": 0.4,
+            "payment_rail_clear": True,
+        }
+        original = payload.copy()
+        fields = draft_intake_cost_fields(payload, **self.base)
+        normalized = opportunity_intake.normalize(payload | fields, now=now)
+        self.assertEqual(payload, original)
+        self.assertEqual(normalized["payout_cents"], 25500)
+        self.assertEqual(normalized["contract_value_cents"], 30000)
+        self.assertEqual(normalized["unit_economics"]["projected_contribution_cents"], 16000)
+        self.assertEqual(normalized["unit_economics"]["evidence_status"], "projected_not_collected")
+        self.assertEqual(normalized["human_operating_hours"], 3)
+        self.assertNotIn("net_collected_cents", fields)
+        self.assertNotIn("submission_authorized", fields)
