@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+// Offline preparation of a five-file test-only source fixture. Not deployable,
+// not a hosted identity check. Never run content_worker.py from this copy.
+// Usage: node scripts/stage_isolated_intake_fixture.mjs <pinned-copy> <new-output-dir> <approved-test-https-origin>
+import {readFileSync, mkdirSync, writeFileSync, existsSync, realpathSync} from "node:fs";
+import {join, resolve, dirname, relative} from "node:path";
+const paths=["sales/offer.html","content_worker.py","supabase/functions/revenue-inbound/lead-intake.mjs","supabase/functions/revenue-inbound/index.ts","scripts/capture_inbound_lead.py"];
+function stage(files,web){const prod="https://wuzmqruxdclstezitsbf.supabase.co",dry="https://cucvayuoqowkqxojkaem.supabase.co";if(!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(web)||[prod,dry,"https://ai-revenue-agent-seven.vercel.app","https://apex-content-worker-production.up.railway.app"].includes(web))throw Error("invalid test origin");const out={...files};const replaceOnce=(s,a,b)=>{if(s.split(a).length!==2)throw Error("unexpected source shape");return s.replace(a,b)};out["sales/offer.html"]=replaceOnce(out["sales/offer.html"],`data-lead-endpoint="${prod}/functions/v1/revenue-inbound"`,`data-lead-endpoint="${dry}/functions/v1/revenue-inbound"`);out["content_worker.py"]=replaceOnce(out["content_worker.py"],`connect-src ${prod};`,`connect-src ${dry};`);let p="supabase/functions/revenue-inbound/lead-intake.mjs";out[p]=replaceOnce(out[p],`return origin === "https://ai-revenue-agent-seven.vercel.app"\n    || origin === "https://apex-content-worker-production.up.railway.app";`,`return origin === "${web}";`);p="supabase/functions/revenue-inbound/index.ts";out[p]=replaceOnce(out[p],`  const secretKey = getSecretKey();`,`  if (url !== "${dry}") return json({ accepted: false, errors: ["isolated_project_required"] }, 503, origin);\n  const secretKey = getSecretKey();`);if(Object.values(out).some(s=>s.includes(prod)))throw Error("production API remains");return out;}
+const [rootArg,outputArg,web]=process.argv.slice(2);
+try {
+  if(!rootArg||!outputArg||!web)throw Error("three explicit arguments required");
+  const root=realpathSync(rootArg), output=resolve(outputArg);
+  if(existsSync(output)||!existsSync(dirname(output)))throw Error("output must be a new directory under an existing parent");
+  const actualOutput=join(realpathSync(dirname(output)),output.split(/[\\/]/).pop());
+  const rel=relative(root,actualOutput);
+  if(!rel||(!rel.startsWith(".."+"/")&&rel!==".."))throw Error("output must be outside pinned source");
+  const files=Object.fromEntries(paths.map(p=>[p,readFileSync(join(root,p),"utf8")]));
+  const out=stage(files,web);
+  mkdirSync(actualOutput,{recursive:false});
+  for(const p of paths){const target=join(actualOutput,p);mkdirSync(dirname(target),{recursive:true});writeFileSync(target,out[p],{flag:"wx"});}
+  console.log(JSON.stringify({fixturePrepared:true,hostedAcceptance:false,reviewerReceipt:false,warning:"Offline fixture only; do not deploy or execute worker."}));
+} catch(e){console.error(String(e.message));process.exitCode=1;}
