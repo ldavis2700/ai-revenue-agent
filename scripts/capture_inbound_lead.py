@@ -38,7 +38,7 @@ def normalize(payload):
         errors.append('affirmative_contact_consent_required')
     if not privacy:
         errors.append('privacy_acknowledgement_required')
-    if 'consent_version' in payload and payload['consent_version'] != CONTACT_CONSENT_VERSION:
+    if payload.get('consent_version') != CONTACT_CONSENT_VERSION:
         errors.append('unsupported_consent_version')
     if errors:
         return None, errors
