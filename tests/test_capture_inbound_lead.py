@@ -17,7 +17,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_accepts_and_normalizes_owned_opt_in(self):
         lead, errors = capture_inbound_lead.normalize({
             'email': 'OWNER@EXAMPLE.COM', 'company': 'Example Co',
-            'contact_consent': True, 'privacy_acknowledged': True})
+            'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         self.assertEqual(errors, [])
         self.assertTrue(lead['contact_allowed'])
         self.assertEqual(lead['contact_email'], 'owner@example.com')
@@ -34,7 +34,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_audit_hashes_email(self):
         lead, _ = capture_inbound_lead.normalize({
             'email': 'owner@example.com', 'company': 'Example Co',
-            'contact_consent': True, 'privacy_acknowledged': True})
+            'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'agent.db')
             capture_inbound_lead.record_intake(lead, path)
@@ -76,7 +76,7 @@ class InboundLeadTests(unittest.TestCase):
         lead, errors = capture_inbound_lead.normalize({
             'id': 'first-id', 'email': 'first@example.test',
             'company': 'Example Co', 'contact_consent': True,
-            'privacy_acknowledged': True})
+            'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         self.assertEqual(errors, [])
         second = dict(lead)
         second['id'] = 'second-id'
@@ -92,7 +92,10 @@ class InboundLeadTests(unittest.TestCase):
     def test_server_controlled_consent_version(self):
         base = {'email': 'buyer@example.test', 'company': 'Buyer Co',
                 'contact_consent': True, 'privacy_acknowledged': True}
-        for payload in (base, {**base, 'consent_version': 'contact-v1'}):
+        lead, errors = capture_inbound_lead.normalize(base)
+        self.assertIsNone(lead)
+        self.assertEqual(errors, ['unsupported_consent_version'])
+        for payload in ({**base, 'consent_version': 'contact-v1'},):
             lead, errors = capture_inbound_lead.normalize(payload)
             self.assertEqual(errors, [])
             self.assertEqual(lead['metadata']['consent_version'], 'contact-v1')
