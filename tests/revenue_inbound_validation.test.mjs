@@ -194,3 +194,27 @@ test("public intake rejects malformed JSON and invalid UTF-8", async () => {
     ok: false, status: 400, error: "invalid_json",
   });
 });
+
+test("rejects overlength email instead of silently changing the recipient", () => {
+  const base = {
+    company_name: "Example Co",
+    pain_point: "Help us answer new quote requests.",
+    contact_consent: true,
+    privacy_acknowledged: true,
+  };
+  const overlong = "a".repeat(64) + "@" + "b".repeat(63) + "." +
+    "c".repeat(63) + "." + "d".repeat(63) + "." + "e".repeat(63) + ".example.test";
+  const atCap = "a".repeat(64) + "@" + "b".repeat(63) + "." +
+    "c".repeat(63) + "." + "d".repeat(63) + "." + "e".repeat(58) + ".test";
+  assert.equal(atCap.length, 320);
+  assert.equal(overlong.length, 333);
+  for (const contact_email of [overlong, atCap + "x", "İ".repeat(160) + "@example.test"]) {
+    const result = normalizeLeadPayload({ ...base, contact_email });
+    assert.ok(result.errors.includes("valid_contact_email_required"));
+  }
+  const boundary = normalizeLeadPayload({ ...base, contact_email: atCap });
+  assert.deepEqual(boundary.errors, []);
+  assert.equal(boundary.email, atCap);
+  const alias = normalizeLeadPayload({ ...base, email: overlong });
+  assert.ok(alias.errors.includes("valid_contact_email_required"));
+});
