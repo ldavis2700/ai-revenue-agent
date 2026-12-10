@@ -22,6 +22,8 @@ function inspectIsolation({html,worker,intake,handler,adapter,api,web}) {
   check(!prodWeb.some(s=>intake.includes(s)),"production_origin_allowed");
   check(html.includes("payload.consent_version = 'contact-v1'")&&intake.includes('CONTACT_CONSENT_VERSION = "contact-v1"')&&adapter.includes("CONTACT_CONSENT_VERSION = 'contact-v1'")&&handler.includes("consent_version: CONTACT_CONSENT_VERSION"),"consent_version_mismatch");
   check(intake.includes("payload.consent_version !== CONTACT_CONSENT_VERSION")&&adapter.includes("payload.get('consent_version') != CONTACT_CONSENT_VERSION"),"missing_or_stale_version_not_explicitly_rejected");
+  check(handler.includes(`if (url !== "${api}") return json({ accepted: false, errors: ["isolated_project_required"] }, 503, origin);`),"runtime_project_guard_missing");
+  check(adapter.includes("DB_PATH = None")&&!adapter.includes("/files/data/revenue_agent.db")&&adapter.includes("fixture_requires_no_persist")&&adapter.includes("explicit isolated test database required"),"python_fixture_persistence_guard_missing");
   check(html.includes("Online checkout is paused")&&!/buy\.stripe\.com|checkout\.stripe\.com/i.test(html),"checkout_not_confirmed_paused");
   return errors;
 }
