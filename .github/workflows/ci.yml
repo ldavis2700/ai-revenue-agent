@@ -108,6 +108,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_revenue_cycle_consent.py' -v
           python -m unittest discover -s tests -p 'test_autonomous_cycle.py' -v
           python -m unittest discover -s tests -p 'test_dispatch_recovery.py' -v
+          python -m unittest discover -s tests -p 'test_dispatch_kill_switch.py' -v
           python -m unittest discover -s tests -p 'test_delivery_adapter.py' -v
           python -m unittest discover -s tests -p 'test_free_delivery_policy.py' -v
           python -m unittest discover -s tests -p 'test_revenue_worker.py' -v

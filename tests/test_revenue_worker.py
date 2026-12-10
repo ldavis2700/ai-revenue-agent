@@ -113,6 +113,30 @@ class RevenueWorkerTests(unittest.TestCase):
         cycle.assert_not_called()
         self.assertTrue(worker.pause_file.exists())
 
+    def test_kill_switch_accepts_only_normalized_false_or_absence(self):
+        worker = self.worker()
+        with patch.dict(os.environ):
+            os.environ.pop('REVENUE_AGENT_KILL_SWITCH', None)
+            self.assertFalse(worker.paused())
+            for value in ('false', 'FALSE', ' False '):
+                with self.subTest(value=value):
+                    os.environ['REVENUE_AGENT_KILL_SWITCH'] = value
+                    self.assertFalse(worker.paused())
+            for value in ('true', ' TRUE ', '1', '0', 'yes', 'no', 'invalid', '', ' '):
+                with self.subTest(value=value):
+                    os.environ['REVENUE_AGENT_KILL_SWITCH'] = value
+                    self.assertTrue(worker.paused())
+            os.environ['REVENUE_AGENT_KILL_SWITCH'] = 'false'
+            worker.pause_file.touch()
+            self.assertTrue(worker.paused())
+
+    def test_malformed_kill_switch_prevents_cycle_start(self):
+        worker = self.worker()
+        with patch.dict(os.environ, {'REVENUE_AGENT_KILL_SWITCH': 'invalid'}), \
+                patch.object(worker, 'cycle') as cycle:
+            self.assertEqual(worker.run(once=True)['status'], 'paused')
+        cycle.assert_not_called()
+
     def test_pause_transition_interrupts_long_backoff_without_unpausing(self):
         worker = self.worker()
         heartbeats = []

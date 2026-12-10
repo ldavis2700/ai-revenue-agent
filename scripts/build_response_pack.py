@@ -47,7 +47,8 @@ def validate_profile(profile):
         value = profile[field]
         if not isinstance(value, str) or not value.strip() or len(value) > 300:
             raise ValueError('Each business field must contain 1 to 300 characters')
-        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        if any(ord(char) < 32 or 127 <= ord(char) <= 159
+               or char in '\u2028\u2029' for char in value):
             raise ValueError('Business fields must be single-line text')
         result[field] = value.strip()
     return result

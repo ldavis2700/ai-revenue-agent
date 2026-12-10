@@ -30,7 +30,7 @@ def main():
     # This does not replace purchase-intent, funding, and fulfillment verification.
     if (os.getenv('DELIVERY_ENABLED', 'false').strip().lower() != 'true'
             or os.getenv('REVENUE_AGENT_EXECUTION_ENABLED', 'false').strip().lower() != 'true'
-            or os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').strip().lower() == 'true'):
+            or os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').strip().lower() != 'false'):
         print(json.dumps({'ready': False, 'reason': 'checkout_not_authorized_for_delivery'}))
         return
 

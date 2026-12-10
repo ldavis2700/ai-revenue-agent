@@ -102,7 +102,7 @@ def dispatch_one(action, path, deliver):
 def dispatch_actions(actions, path, deliver):
     results = []
     for action in actions:
-        if (os.getenv("REVENUE_AGENT_KILL_SWITCH", "false").lower() == "true"
+        if (os.getenv("REVENUE_AGENT_KILL_SWITCH", "false").strip().lower() != "false"
                 or os.getenv("CONSENTED_INBOUND_AUTOMATION_ENABLED", "true").lower() != "true"):
             results.append({"status": "blocked", "reason": "autonomy_disabled",
                             "lead_id": action.get("lead_id")})
