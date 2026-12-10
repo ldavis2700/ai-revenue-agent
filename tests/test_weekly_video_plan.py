@@ -77,6 +77,23 @@ class WeeklyTests(unittest.TestCase):
   self.assertTrue(w.receipt(self.db,slot,e)['duplicate'])
   w.ready(self.db,f'{self.week}-02','https://example.com/video.mp4',self.now.isoformat())
   with self.assertRaises(sqlite3.IntegrityError):w.receipt(self.db,f'{self.week}-02',e)
+ def test_explicit_private_visibility_rejected(self):
+  self.assign();slot=f'{self.week}-01'
+  w.ready(self.db,slot,'https://example.com/video.mp4',self.now.isoformat())
+  with self.assertRaisesRegex(ValueError,'non-public'):w.receipt(self.db,slot,{**self.evidence(),'visibility':'private'})
+  self.assertIsNone(self.db.execute('SELECT receipt FROM slots WHERE id=?',(slot,)).fetchone()[0])
+ def test_receipt_before_qa_rejected(self):
+  self.assign();slot=f'{self.week}-01'
+  w.ready(self.db,slot,'https://example.com/video.mp4',(self.now+timedelta(seconds=1)).isoformat())
+  with self.assertRaisesRegex(ValueError,'predates QA'):w.receipt(self.db,slot,self.evidence())
+  self.assertIsNone(self.db.execute('SELECT receipt FROM slots WHERE id=?',(slot,)).fetchone()[0])
+ def test_connector_identifier_reuse_rejected(self):
+  self.assign();first=f'{self.week}-01';second=f'{self.week}-02'
+  for slot in (first,second):w.ready(self.db,slot,'https://example.com/video.mp4',self.now.isoformat())
+  w.receipt(self.db,first,self.evidence())
+  e={**self.evidence(),'video_id':'example0002','post_url':'https://www.youtube.com/watch?v=example0002'}
+  with self.assertRaisesRegex(ValueError,'already used'):w.receipt(self.db,second,e)
+  self.assertEqual(w.status(self.db,self.week)['publication_receipts'],1)
  def test_legacy_27_slots_migrated_without_dropping_receipts(self):
   with self.db:
    self.db.executemany('INSERT INTO slots(id,week,due_at) VALUES(?,?,?)',
