@@ -121,14 +121,24 @@ def assign(db,week,brief,now=None):
         week_row=db.execute('SELECT * FROM weeks WHERE week=?',(week,)).fetchone()
         if not week_row:raise ValueError('initialize week first')
         if week_row['genre']:raise ValueError('week already assigned; do not overwrite active work')
-        if db.execute('SELECT COUNT(*) FROM slots WHERE week=? AND (concept IS NOT NULL OR qa_at IS NOT NULL OR receipt IS NOT NULL)',(week,)).fetchone()[0]:
+        existing=list(db.execute('SELECT * FROM slots WHERE week=?',(week,)))
+        if any(_has_started(row) or row['concept_digest'] is not None for row in existing):
             raise ValueError('existing weekly work must be reconciled first')
+        expected={item['id'] for item in slots(week)}
+        active={row['id'] for row in existing if row['active']==1}
+        if active!=expected:
+            raise ValueError('canonical active slots must be reconciled first')
         db.execute('UPDATE weeks SET genre=?,evidence=? WHERE week=?',
                    (genre,json.dumps({'monthly_genre_month':month,'weekly_concepts':concepts}),week))
         for i,(idea,digest) in enumerate(zip(concepts,digests),1):
-            db.execute('UPDATE slots SET concept=?,concept_digest=?,job_id=? WHERE id=? AND active=1',
-                       (idea.strip(),digest,f'weekly-{week}-{i:02}',f'{week}-{i:02}'))
-    return {'week':week,'assigned':WEEKLY_TARGET,'genre':genre}
+            changed=db.execute('UPDATE slots SET concept=?,concept_digest=?,job_id=? WHERE id=? AND week=? AND active=1 AND concept IS NULL AND job_id IS NULL',
+                               (idea.strip(),digest,f'weekly-{week}-{i:02}',f'{week}-{i:02}',week))
+            if changed.rowcount!=1:
+                raise ValueError('weekly slot assignment failed; transaction rolled back')
+        assigned=db.execute('SELECT COUNT(*) FROM slots WHERE week=? AND active=1 AND concept IS NOT NULL AND concept_digest IS NOT NULL AND job_id IS NOT NULL',(week,)).fetchone()[0]
+        if assigned!=WEEKLY_TARGET:
+            raise ValueError('weekly assignment count mismatch; transaction rolled back')
+    return {'week':week,'assigned':assigned,'genre':genre}
 
 
 def ready(db,slot,media_url,qa_at):
