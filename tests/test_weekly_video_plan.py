@@ -111,4 +111,28 @@ class WeeklyTests(unittest.TestCase):
   self.assertEqual(self.db.execute('SELECT active FROM slots WHERE id=?',(f'{self.week}-17',)).fetchone()[0],0)
   self.assertEqual(w.init(self.db,self.week)['planned_slots'],11)
 
+ def assert_unassigned(self):
+  row=self.db.execute('SELECT genre,evidence FROM weeks WHERE week=?',(self.week,)).fetchone()
+  self.assertIsNone(row['genre']);self.assertIsNone(row['evidence'])
+  self.assertEqual(self.db.execute('SELECT COUNT(*) FROM slots WHERE week=? AND concept IS NOT NULL',(self.week,)).fetchone()[0],0)
+ def test_missing_canonical_slot_rejected_without_assignment(self):
+  with self.db:self.db.execute('DELETE FROM slots WHERE id=?',(f'{self.week}-10',))
+  with self.assertRaisesRegex(ValueError,'canonical active slots'):self.assign()
+  self.assert_unassigned()
+ def test_inactive_canonical_slot_rejected_without_assignment(self):
+  with self.db:self.db.execute('UPDATE slots SET active=0 WHERE id=?',(f'{self.week}-10',))
+  with self.assertRaisesRegex(ValueError,'canonical active slots'):self.assign()
+  self.assert_unassigned()
+ def test_unexpected_active_slot_rejected_without_assignment(self):
+  with self.db:self.db.execute('INSERT INTO slots(id,week,due_at) VALUES(?,?,?)',(f'{self.week}-11',self.week,self.now.isoformat()))
+  with self.assertRaisesRegex(ValueError,'canonical active slots'):self.assign()
+  self.assert_unassigned()
+ def test_mid_assignment_ignored_update_rolls_back(self):
+  with self.db:self.db.execute("CREATE TRIGGER ignore_slot BEFORE UPDATE OF concept ON slots WHEN OLD.id LIKE '%-05' BEGIN SELECT RAISE(IGNORE); END")
+  with self.assertRaisesRegex(ValueError,'assignment failed'):self.assign()
+  self.assert_unassigned()
+ def test_valid_assignment_reports_durable_count(self):
+  self.assertEqual(self.assign()['assigned'],10)
+  self.assertEqual(w.status(self.db,self.week)['concepts_assigned'],10)
+
 if __name__=='__main__':unittest.main()
