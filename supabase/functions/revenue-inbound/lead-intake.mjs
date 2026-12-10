@@ -25,7 +25,7 @@ export function normalizeLeadPayload(value) {
   if (payload.contact_consent !== true) errors.push("affirmative_contact_consent_required");
   if (payload.privacy_acknowledged !== true) errors.push("privacy_acknowledgement_required");
 
-  if (Object.hasOwn(payload, "consent_version") && payload.consent_version !== CONTACT_CONSENT_VERSION) errors.push("unsupported_consent_version");
+  if (payload.consent_version !== CONTACT_CONSENT_VERSION) errors.push("unsupported_consent_version");
 
   return { payload, email, company, errors };
 }
