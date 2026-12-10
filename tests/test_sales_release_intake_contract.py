@@ -59,6 +59,14 @@ class ReleaseIntakeContractTests(unittest.TestCase):
                         self.handler.index('insertUniqueLead(supabase.from("inbound_leads")'))
         self.assertIn('ignoreDuplicates: true', self.intake)
 
+    def test_explicit_current_consent_version_agrees_across_layers(self):
+        self.assertIn("payload.consent_version = 'contact-v1'", self.html)
+        self.assertIn('CONTACT_CONSENT_VERSION = "contact-v1"', self.intake)
+        self.assertIn("CONTACT_CONSENT_VERSION = 'contact-v1'", self.adapter)
+        self.assertIn('if (payload.consent_version !== CONTACT_CONSENT_VERSION)', self.intake)
+        self.assertIn("if payload.get('consent_version') != CONTACT_CONSENT_VERSION:", self.adapter)
+        self.assertIn('consent_version: CONTACT_CONSENT_VERSION', self.handler)
+
     def test_offer_api_host_and_checkout_pause_stay_consistent(self):
         self.assertIn(f'data-lead-endpoint="{API_ORIGIN}/functions/v1/revenue-inbound"', self.html)
         self.assertIn(f'origin === "{PUBLIC_ORIGIN}"', self.intake)
