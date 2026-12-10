@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.111.0";
 import { paidEvent } from "./paid-event.mjs";
+import { recordInvoiceHold } from "./invoice-hold.mjs";
 import { isApexRevenueEvent } from "./apex-ownership.mjs";
 import { readBoundedStripeBody } from "./bounded-stripe-body.mjs";
 import { resolveLeadId } from "./lead-attribution.mjs";
@@ -97,6 +98,18 @@ Deno.serve(async (req: Request) => {
   // payments as APEX property 003 revenue, even when Stripe signs the event.
   if (!isApexRevenueEvent(event)) {
     return json({ received: true, ignored: true, reason: "not_apex_property" });
+  }
+
+  // An invoice notification is not independent proof of processor cash.
+  // Persist a replay-safe hold before acknowledging it; never trigger fulfillment here.
+  if (event.type === "invoice.paid") {
+    try {
+      const db = createClient(url, key, { auth: { persistSession: false } });
+      await recordInvoiceHold(db, event, await sha256(body));
+    } catch {
+      return json({ received: false, error: "invoice_hold_failed" }, 500);
+    }
+    return json({ received: true, reconciliation_required: true });
   }
 
   const payment = paidEvent(event);

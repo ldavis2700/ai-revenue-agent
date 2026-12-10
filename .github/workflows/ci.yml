@@ -38,6 +38,10 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261112034920_paid_preparation_leases.sql
           psql -v ON_ERROR_STOP=1 -f tests/paid_preparation_leases.sql
           APEX_DISPOSABLE_POSTGRES=1 python3 tests/paid_preparation_concurrency.py
+      - name: Test invoice hold append-only isolation against disposable PostgreSQL
+        run: |
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203225500_stripe_invoice_reconciliation_holds.sql
+          psql -v ON_ERROR_STOP=1 -f tests/stripe_invoice_holds_schema.sql
   test:
     runs-on: ubuntu-latest
     steps:
@@ -277,5 +281,5 @@ jobs:
       - name: Test consented inbound validation
         run: node --test tests/revenue_inbound_validation.test.mjs
       - name: Test Stripe revenue event normalization
-        run: node --test tests/stripe_paid_event.test.mjs tests/stripe_apex_ownership.test.mjs tests/stripe_webhook_body.test.mjs tests/stripe_lead_attribution.test.mjs
+        run: node --test tests/stripe_paid_event.test.mjs tests/stripe_apex_ownership.test.mjs tests/stripe_webhook_body.test.mjs tests/stripe_lead_attribution.test.mjs tests/stripe_invoice_route.test.mjs supabase/functions/stripe-revenue/invoice-allocation.test.mjs supabase/functions/stripe-revenue/invoice-hold.test.mjs
 
