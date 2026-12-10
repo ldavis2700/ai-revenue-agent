@@ -19,6 +19,7 @@ test("normalizes a valid consented lead", () => {
     pain_point: "  We need clearer responses to new inquiries.  ",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   });
   assert.deepEqual(result.errors, []);
   assert.equal(result.email, "buyer@example.com");
@@ -32,6 +33,7 @@ test("supports legacy email and company aliases", () => {
     pain_point: "We need help responding to appointment inquiries.",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   });
   assert.deepEqual(result.errors, []);
 });
@@ -43,6 +45,7 @@ test("requires explicit contact consent and privacy acknowledgement", () => {
     pain_point: "Help us respond to new buyers faster.",
     contact_consent: "true",
     privacy_acknowledged: 1,
+    consent_version: "contact-v1",
   });
   assert.deepEqual(result.errors, [
     "affirmative_contact_consent_required",
@@ -56,6 +59,7 @@ test("requires meaningful preview context at the API boundary", () => {
     company_name: "Buyer Co",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   };
   const code = "problem_description_12_to_1000_characters_required";
   for (const pain_point of [undefined, "", "            ", "short", 123, {}, "x".repeat(1001)]) {
@@ -75,6 +79,7 @@ test("rejects the honeypot and malformed email addresses", () => {
       website_confirm: "spam",
       contact_consent: true,
       privacy_acknowledged: true,
+    consent_version: "contact-v1",
     });
     assert.ok(result.errors.includes("spam_check_failed"));
     assert.ok(result.errors.includes("valid_contact_email_required"));
@@ -196,11 +201,11 @@ test("public intake rejects malformed JSON and invalid UTF-8", async () => {
 });
 
 
-test("rejects unsupported explicitly supplied consent versions, preserves legacy omission", () => {
+test("requires explicit current consent version, rejects missing or stale versions", () => {
   const base = { email: "buyer@example.test", company: "Buyer Co", pain_point: "Need help with inquiry replies.", contact_consent: true, privacy_acknowledged: true };
-  assert.deepEqual(normalizeLeadPayload(base).errors, []);
+  assert.deepEqual(normalizeLeadPayload(base).errors, ["unsupported_consent_version"]);
   assert.deepEqual(normalizeLeadPayload({ ...base, consent_version: "contact-v1" }).errors, []);
-  for (const consent_version of [null, "", " contact-v1 ", "contact-v2", 1, {}, ["contact-v1"]]) {
+  for (const consent_version of [undefined, null, "", " contact-v1 ", "contact-v2", 1, {}, ["contact-v1"]]) {
     assert.deepEqual(normalizeLeadPayload({ ...base, consent_version }).errors, ["unsupported_consent_version"]);
   }
 });
