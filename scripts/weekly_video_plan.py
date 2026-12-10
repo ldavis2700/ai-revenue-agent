@@ -166,15 +166,25 @@ def receipt(db,slot,evidence):
     vid=evidence.get('video_id','')
     if not re.fullmatch('[A-Za-z0-9_-]{11}',vid):raise ValueError('video ID required')
     if evidence.get('post_url')!=f'https://www.youtube.com/watch?v={vid}':raise ValueError('receipt URL mismatch')
-    if not evidence.get('publication_id'):raise ValueError('connector publication ID required')
-    aware(evidence['completed_at'])
+    publication_id=evidence.get('publication_id')
+    if not isinstance(publication_id,str) or not publication_id.strip() or publication_id!=publication_id.strip():raise ValueError('connector publication ID required')
+    if 'visibility' in evidence and evidence['visibility']!='public':raise ValueError('explicit non-public visibility; reconcile first')
+    completed=aware(evidence['completed_at'])
     with db:
+        # Serialize receipt check and insertion to avoid concurrent identifier reuse.
+        db.execute('BEGIN IMMEDIATE')
         row=db.execute('SELECT s.*,w.channel FROM slots s JOIN weeks w USING(week) WHERE s.id=?',(slot,)).fetchone()
         if not row or evidence.get('channel_id')!=row['channel']:raise ValueError('channel mismatch')
         if row['receipt']:
             if json.loads(row['receipt'])==evidence:return {'recorded':False,'duplicate':True}
             raise ValueError('conflicting receipt; reconcile before changing')
-        if not row['qa_at']:raise ValueError('media QA required')
+        if not row['qa_at'] or not row['media_url'] or not row['active']:raise ValueError('active media QA required')
+        if completed<aware(row['qa_at']):raise ValueError('publication predates QA')
+        for prior in db.execute('SELECT video_id,receipt FROM slots WHERE id<>? AND receipt IS NOT NULL',(slot,)):
+            prior_evidence=json.loads(prior['receipt'])
+            if not isinstance(prior_evidence,dict):raise ValueError('legacy receipt needs reconciliation')
+            if prior_evidence.get('publication_id')==publication_id and prior['video_id']!=vid:
+                raise ValueError('connector publication ID already used')
         db.execute('UPDATE slots SET published_at=?,video_id=?,receipt=? WHERE id=?',(evidence['completed_at'],vid,json.dumps(evidence),slot))
     return {'recorded':True,'duplicate':False}
 
