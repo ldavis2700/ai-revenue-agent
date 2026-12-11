@@ -1,6 +1,6 @@
 export const CONTACT_CONSENT_VERSION = "contact-v1";
 
-const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
+const INVALID_STORED_TEXT = /[\u0000\uD800-\uDFFF]/u;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isAllowedLeadOrigin(origin) {
@@ -9,7 +9,7 @@ export function isAllowedLeadOrigin(origin) {
 }
 
 export function text(value, max = 500) {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+  return typeof value === "string" ? value.trim().slice(0, max).replace(/[\uD800-\uDBFF]$/u, "") : "";
 }
 
 export function normalizeLeadPayload(value) {
@@ -25,10 +25,12 @@ export function normalizeLeadPayload(value) {
   const errors = [];
 
   if ((payload.website_confirm != null && typeof payload.website_confirm !== "string")
-    || text(payload.website_confirm, 100)) errors.push("spam_check_failed");
-  if (LONE_SURROGATE.test(rawEmail) || rawEmail.length > 320 || email.length > 320 || !EMAIL_PATTERN.test(email)) errors.push("valid_contact_email_required");
-  if (!company || LONE_SURROGATE.test(rawCompany)) errors.push("company_name_required");
-  if (LONE_SURROGATE.test(problem) || problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
+    || (typeof payload.website_confirm === "string" && payload.website_confirm.trim())) errors.push("spam_check_failed");
+  if (INVALID_STORED_TEXT.test(rawEmail) || rawEmail.length > 320 || email.length > 320 || !EMAIL_PATTERN.test(email)) errors.push("valid_contact_email_required");
+  if (!company || INVALID_STORED_TEXT.test(rawCompany)) errors.push("company_name_required");
+  if (INVALID_STORED_TEXT.test(problem) || problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
+  if (["first_name", "last_name", "industry", "website", "campaign"].some((key) =>
+    typeof payload[key] === "string" && INVALID_STORED_TEXT.test(payload[key]))) errors.push("invalid_optional_text");
   if (payload.contact_consent !== true) errors.push("affirmative_contact_consent_required");
   if (payload.privacy_acknowledged !== true) errors.push("privacy_acknowledgement_required");
 

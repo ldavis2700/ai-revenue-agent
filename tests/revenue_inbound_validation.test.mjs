@@ -290,3 +290,24 @@ test("company cap preserves whole characters and rejects malformed input even pa
   }
   assert.deepEqual(normalizeLeadPayload({ ...base, company_name: "x".repeat(201) + "\ud800" }).errors, ["company_name_required"]);
 });
+
+test("rejects NUL and malformed optional text before storage, preserves complete Unicode at caps", () => {
+  const base = { contact_email: "synthetic@example.test", company_name: "Synthetic only", pain_point: "Need help with inquiry replies", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const [field, error] of [["contact_email", "valid_contact_email_required"], ["company_name", "company_name_required"], ["pain_point", "problem_description_12_to_1000_characters_required"]]) {
+    for (const bad of ["\0", "\ud800"]) {
+      assert.deepEqual(normalizeLeadPayload({ ...base, [field]: base[field] + bad }).errors, [error]);
+    }
+  }
+  for (const [field, max] of [["first_name", 100], ["last_name", 100], ["industry", 120], ["website", 500], ["campaign", 120]]) {
+    for (const bad of ["\0", "\ud800"]) {
+      assert.deepEqual(normalizeLeadPayload({ ...base, [field]: "x".repeat(max + 1) + bad }).errors, ["invalid_optional_text"]);
+    }
+    for (const n of [max - 1, max - 2]) {
+      const value = "x".repeat(n) + "\u{1F680}";
+      assert.deepEqual(normalizeLeadPayload({ ...base, [field]: value }).errors, []);
+      assert.equal(text(value, max), n === max - 1 ? "x".repeat(n) : value);
+    }
+  }
+  assert.deepEqual(normalizeLeadPayload({ ...base, website_confirm: "\ud800" }).errors, ["spam_check_failed"]);
+  assert.deepEqual(normalizeLeadPayload(base).errors, []);
+});

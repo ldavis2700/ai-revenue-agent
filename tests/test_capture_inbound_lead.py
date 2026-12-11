@@ -159,5 +159,29 @@ class InboundLeadTests(unittest.TestCase):
         self.assertIsNone(lead)
         self.assertEqual(errors, ['company_name_required'])
 
+    def test_rejects_nul_and_malformed_optional_text_and_preserves_unicode(self):
+        base = dict(contact_email='synthetic@example.test', company_name='Synthetic only',
+                    pain_point='Need help with inquiry replies', contact_consent=True,
+                    privacy_acknowledged=True, consent_version='contact-v1')
+        for field, error in [('contact_email', 'valid_contact_email_required'),
+                             ('company_name', 'company_name_required'),
+                             ('pain_point', 'problem_description_12_to_1000_characters_required')]:
+            for bad in ['\0', '\ud800']:
+                self.assertEqual(capture_inbound_lead.normalize({**base, field: base[field] + bad}), (None, [error]))
+        for field, cap in [('first_name', 100), ('last_name', 100), ('industry', 120), ('website', 500), ('campaign', 120)]:
+            for bad in ['\0', '\ud800']:
+                self.assertEqual(capture_inbound_lead.normalize({**base, field: 'x' * (cap + 1) + bad}),
+                                 (None, ['invalid_optional_text']))
+            for n in [cap - 1, cap - 2]:
+                value = 'x' * n + '\U0001f680'
+                lead, errors = capture_inbound_lead.normalize({**base, field: value})
+                self.assertEqual(errors, [])
+                self.assertEqual(lead['metadata']['campaign'] if field == 'campaign' else lead[field],
+                                 'x' * n if n == cap - 1 else value)
+        self.assertEqual(capture_inbound_lead.normalize({**base, 'website_confirm': '\ud800'}),
+                         (None, ['spam_check_failed']))
+        self.assertEqual(capture_inbound_lead.normalize(base)[1], [])
+
+
 if __name__ == '__main__':
     unittest.main()

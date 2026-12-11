@@ -31,8 +31,12 @@ def utf16_length(value):
     return len(value.encode('utf-16-le', errors='surrogatepass')) // 2
 
 
-def has_lone_surrogate(value):
-    return re.search(r'[\ud800-\udfff]', value) is not None
+def invalid_stored_text(value):
+    return re.search(r'[\x00\ud800-\udfff]', value) is not None
+
+
+def bounded_text(value, max_units):
+    return string_value(value).encode('utf-16-le', errors='surrogatepass')[:max_units * 2].decode('utf-16-le', errors='ignore')
 
 
 def normalize(payload):
@@ -47,13 +51,16 @@ def normalize(payload):
     errors = []
     if (honeypot is not None and not isinstance(honeypot, str)) or string_value(honeypot):
         errors.append('spam_check_failed')
-    if (has_lone_surrogate(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
+    if (invalid_stored_text(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
             or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
         errors.append('valid_contact_email_required')
-    if not company or has_lone_surrogate(raw_company):
+    if not company or invalid_stored_text(raw_company):
         errors.append('company_name_required')
-    if has_lone_surrogate(problem) or not 12 <= utf16_length(problem) <= 1000:
+    if invalid_stored_text(problem) or not 12 <= utf16_length(problem) <= 1000:
         errors.append('problem_description_12_to_1000_characters_required')
+    if any(invalid_stored_text(string_value(payload.get(key)))
+           for key in ('first_name', 'last_name', 'industry', 'website', 'campaign')):
+        errors.append('invalid_optional_text')
     if payload.get('contact_consent') is not True:
         errors.append('affirmative_contact_consent_required')
     if payload.get('privacy_acknowledged') is not True:
@@ -68,19 +75,19 @@ def normalize(payload):
         lead_id = 'in_' + hashlib.sha256(f'{email}|{company}'.encode()).hexdigest()[:16]
     return {
         'id': lead_id,
-        'first_name': str(payload.get('first_name') or '').strip(),
-        'last_name': str(payload.get('last_name') or '').strip(),
+        'first_name': bounded_text(payload.get('first_name'), 100),
+        'last_name': bounded_text(payload.get('last_name'), 100),
         'company_name': company,
         'contact_email': email,
-        'industry': str(payload.get('industry') or '').strip(),
+        'industry': bounded_text(payload.get('industry'), 120),
         'pain_point': problem,
-        'website': str(payload.get('website') or '').strip(),
+        'website': bounded_text(payload.get('website'), 500),
         'contact_allowed': True,
         'source': 'owned_inbound_opt_in',
         'metadata': {
             'consent_recorded_at': now_iso(),
             'consent_version': CONTACT_CONSENT_VERSION,
-            'campaign': string_value(payload.get('campaign'))[:120],
+            'campaign': bounded_text(payload.get('campaign'), 120),
         },
     }, []
 
