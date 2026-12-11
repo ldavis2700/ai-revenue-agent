@@ -17,7 +17,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_accepts_and_normalizes_owned_opt_in(self):
         lead, errors = capture_inbound_lead.normalize({
             'email': 'OWNER@EXAMPLE.COM', 'company': 'Example Co',
-            'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
+            'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         self.assertEqual(errors, [])
         self.assertTrue(lead['contact_allowed'])
         self.assertEqual(lead['contact_email'], 'owner@example.com')
@@ -26,7 +26,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_honeypot_rejects_submission(self):
         lead, errors = capture_inbound_lead.normalize({
             'email': 'owner@example.com', 'company': 'Example Co',
-            'contact_consent': True, 'privacy_acknowledged': True,
+            'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True, 'privacy_acknowledged': True,
             'website_confirm': 'bot-filled'})
         self.assertIsNone(lead)
         self.assertIn('spam_check_failed', errors)
@@ -34,7 +34,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_audit_hashes_email(self):
         lead, _ = capture_inbound_lead.normalize({
             'email': 'owner@example.com', 'company': 'Example Co',
-            'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
+            'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'agent.db')
             capture_inbound_lead.record_intake(lead, path)
@@ -47,7 +47,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_replayed_id_cannot_overwrite_original_consent_audit(self):
         first, errors = capture_inbound_lead.normalize({
             'id': 'replayed-id', 'email': 'original@example.test',
-            'company': 'Original Co', 'contact_consent': True,
+            'company': 'Original Co', 'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True,
             'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         self.assertEqual(errors, [])
         later = dict(first)
@@ -75,7 +75,7 @@ class InboundLeadTests(unittest.TestCase):
     def test_distinct_ids_still_record_independent_audits(self):
         lead, errors = capture_inbound_lead.normalize({
             'id': 'first-id', 'email': 'first@example.test',
-            'company': 'Example Co', 'contact_consent': True,
+            'company': 'Example Co', 'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True,
             'privacy_acknowledged': True, 'consent_version': 'contact-v1'})
         self.assertEqual(errors, [])
         second = dict(lead)
@@ -89,9 +89,32 @@ class InboundLeadTests(unittest.TestCase):
                 self.assertEqual(db.execute(
                     'SELECT COUNT(*) FROM inbound_intake_audit').fetchone()[0], 2)
 
+    def test_rejects_malformed_identity_context_and_nonboolean_consent(self):
+        base = {'email': 'buyer@example.test', 'company': 'Buyer Co',
+                'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True,
+                'privacy_acknowledged': True, 'consent_version': 'contact-v1'}
+        for field, value, error in (
+            ('email', ['buyer@example.test'], 'valid_contact_email_required'),
+            ('email', 'a' * 321 + '@example.test', 'valid_contact_email_required'),
+            ('email', 'two words@example.test', 'valid_contact_email_required'),
+            ('company', ['Buyer Co'], 'company_name_required'),
+            ('contact_consent', 'true', 'affirmative_contact_consent_required'),
+            ('privacy_acknowledged', 1, 'privacy_acknowledgement_required'),
+            ('website_confirm', False, 'spam_check_failed'),
+            ('pain_point', '', 'problem_description_12_to_1000_characters_required'),
+        ):
+            with self.subTest(field=field, value=value):
+                lead, errors = capture_inbound_lead.normalize({**base, field: value})
+                self.assertIsNone(lead)
+                self.assertIn(error, errors)
+        for body in (None, [], 'lead'):
+            lead, errors = capture_inbound_lead.normalize(body)
+            self.assertIsNone(lead)
+            self.assertIn('valid_contact_email_required', errors)
+
     def test_server_controlled_consent_version(self):
         base = {'email': 'buyer@example.test', 'company': 'Buyer Co',
-                'contact_consent': True, 'privacy_acknowledged': True}
+                'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True, 'privacy_acknowledged': True}
         lead, errors = capture_inbound_lead.normalize(base)
         self.assertIsNone(lead)
         self.assertEqual(errors, ['unsupported_consent_version'])
