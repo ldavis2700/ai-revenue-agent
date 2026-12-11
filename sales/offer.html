@@ -113,7 +113,7 @@
       <li>Repeat-customer offers</li>
       <li>Common-question responses</li>
     </ul>
-    <p class="muted">Own a contracting or local service company? See the <a href="/home-services">home-services version</a>.</p>
+    <p class="muted">Own a contracting or local service company? See the <a id="home-services-link" href="/home-services">home-services version</a>.</p>
 
     <section class="preview" aria-labelledby="free-tracker-title">
       <h2 id="free-tracker-title">Free customer inquiry tracker</h2>
@@ -194,11 +194,32 @@
   function campaignTag(name) {
     return (params.get(name) || '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80);
   }
-  const campaign = [
+  // Preserve bounded campaign labels only on this same-origin service link.
+  const homeServicesLink = document.getElementById('home-services-link');
+  const homeServicesCampaign = new URLSearchParams();
+  for (const key of ['utm_source', 'utm_medium', 'utm_campaign']) {
+    const clean = campaignTag(key);
+    if (clean) homeServicesCampaign.set(key, clean);
+  }
+  if (homeServicesLink && homeServicesCampaign.toString()) {
+    homeServicesLink.href = '/home-services?' + homeServicesCampaign.toString();
+  }
+  function boundedCampaign(source, medium, label) {
+    const tags = [source, medium, label];
+    const joined = tags.filter(Boolean).join('/');
+    if (joined.length <= 120) return joined;
+    // Keep the complete sanitized campaign name; divide remaining space between source and medium.
+    const separators = tags.filter(Boolean).length - 1;
+    const remaining = 120 - label.length - separators;
+    const sourceBudget = Math.min(source.length, Math.max(Math.floor(remaining / 2), remaining - medium.length));
+    const mediumBudget = Math.min(medium.length, remaining - sourceBudget);
+    return [source.slice(0, sourceBudget), medium.slice(0, mediumBudget), label].filter(Boolean).join('/');
+  }
+  const campaign = boundedCampaign(
     campaignTag('utm_source'),
     campaignTag('utm_medium'),
     campaignTag('utm_campaign')
-  ].filter(Boolean).join('/');
+  );
   const form = document.getElementById('lead-form');
   const endpoint = form.dataset.leadEndpoint;
   const submit = document.getElementById('lead-submit');
