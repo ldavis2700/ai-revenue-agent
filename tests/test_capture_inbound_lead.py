@@ -127,5 +127,23 @@ class InboundLeadTests(unittest.TestCase):
             self.assertIsNone(lead)
             self.assertEqual(errors, ['unsupported_consent_version'])
 
+    def test_rejects_malformed_unicode_in_required_fields(self):
+        base = {'contact_email': 'synthetic@example.test', 'company_name': 'Synthetic test only',
+                'pain_point': 'Need help responding to inquiries', 'contact_consent': True,
+                'privacy_acknowledged': True, 'consent_version': 'contact-v1'}
+        for field, value, error in (
+            ('contact_email', '\ud800@example.test', 'valid_contact_email_required'),
+            ('company_name', 'Synthetic\udfff', 'company_name_required'),
+            ('pain_point', 'Need help with\ud800 inquiries', 'problem_description_12_to_1000_characters_required'),
+        ):
+            with self.subTest(field=field):
+                lead, errors = capture_inbound_lead.normalize({**base, field: value})
+                self.assertIsNone(lead)
+                self.assertEqual(errors, [error])
+        lead, errors = capture_inbound_lead.normalize({**base, 'company_name': 'Synthetic \U0001f680',
+                                                        'pain_point': 'Need help with \U0001f680 inquiries'})
+        self.assertIsNotNone(lead)
+        self.assertEqual(errors, [])
+
 if __name__ == '__main__':
     unittest.main()

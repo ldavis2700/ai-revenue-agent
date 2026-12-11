@@ -1,5 +1,6 @@
 export const CONTACT_CONSENT_VERSION = "contact-v1";
 
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isAllowedLeadOrigin(origin) {
@@ -23,9 +24,9 @@ export function normalizeLeadPayload(value) {
 
   if ((payload.website_confirm != null && typeof payload.website_confirm !== "string")
     || text(payload.website_confirm, 100)) errors.push("spam_check_failed");
-  if (rawEmail.length > 320 || email.length > 320 || !EMAIL_PATTERN.test(email)) errors.push("valid_contact_email_required");
-  if (!company) errors.push("company_name_required");
-  if (problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
+  if (LONE_SURROGATE.test(rawEmail) || rawEmail.length > 320 || email.length > 320 || !EMAIL_PATTERN.test(email)) errors.push("valid_contact_email_required");
+  if (!company || LONE_SURROGATE.test(company)) errors.push("company_name_required");
+  if (LONE_SURROGATE.test(problem) || problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
   if (payload.contact_consent !== true) errors.push("affirmative_contact_consent_required");
   if (payload.privacy_acknowledged !== true) errors.push("privacy_acknowledgement_required");
 

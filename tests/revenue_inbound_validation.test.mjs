@@ -265,3 +265,15 @@ test("requires explicit current consent version, rejects missing or stale versio
     assert.deepEqual(normalizeLeadPayload({ ...base, consent_version }).errors, ["unsupported_consent_version"]);
   }
 });
+
+test("rejects malformed Unicode in required fields without rejecting valid supplementary characters", () => {
+  const base = { contact_email: "synthetic@example.test", company_name: "Synthetic test only", pain_point: "Need help responding to inquiries", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const [field, value, error] of [
+    ["contact_email", "\ud800@example.test", "valid_contact_email_required"],
+    ["company_name", "Synthetic\udfff", "company_name_required"],
+    ["pain_point", "Need help with\ud800 inquiries", "problem_description_12_to_1000_characters_required"],
+  ]) {
+    assert.deepEqual(normalizeLeadPayload({ ...base, [field]: value }).errors, [error]);
+  }
+  assert.deepEqual(normalizeLeadPayload({ ...base, company_name: "Synthetic \u{1F680}", pain_point: "Need help with \u{1F680} inquiries" }).errors, []);
+});

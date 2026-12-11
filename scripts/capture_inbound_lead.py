@@ -31,6 +31,10 @@ def utf16_length(value):
     return len(value.encode('utf-16-le', errors='surrogatepass')) // 2
 
 
+def has_lone_surrogate(value):
+    return re.search(r'[\ud800-\udfff]', value) is not None
+
+
 def normalize(payload):
     if not isinstance(payload, dict):
         payload = {}
@@ -42,12 +46,12 @@ def normalize(payload):
     errors = []
     if (honeypot is not None and not isinstance(honeypot, str)) or string_value(honeypot):
         errors.append('spam_check_failed')
-    if (utf16_length(raw_email) > 320 or utf16_length(email) > 320
+    if (has_lone_surrogate(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
             or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
         errors.append('valid_contact_email_required')
-    if not company:
+    if not company or has_lone_surrogate(company):
         errors.append('company_name_required')
-    if not 12 <= utf16_length(problem) <= 1000:
+    if has_lone_surrogate(problem) or not 12 <= utf16_length(problem) <= 1000:
         errors.append('problem_description_12_to_1000_characters_required')
     if payload.get('contact_consent') is not True:
         errors.append('affirmative_contact_consent_required')
