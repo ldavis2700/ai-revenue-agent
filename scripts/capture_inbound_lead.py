@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -17,26 +18,40 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
-def truthy(value):
-    return str(value or '').strip().lower() in {'1', 'true', 'yes', 'on'}
+def string_value(value):
+    return value.strip() if isinstance(value, str) else ''
+
+
+def alias_value(payload, primary, alias):
+    value = payload.get(primary)
+    return payload.get(alias) if value is None else value
+
+
+def utf16_length(value):
+    return len(value.encode('utf-16-le', errors='surrogatepass')) // 2
 
 
 def normalize(payload):
-    honeypot = str(payload.get('website_confirm') or '').strip()
-    email = str(payload.get('contact_email') or payload.get('email') or '').strip().lower()
-    company = str(payload.get('company_name') or payload.get('company') or '').strip()
-    consent = truthy(payload.get('contact_consent'))
-    privacy = truthy(payload.get('privacy_acknowledged'))
+    if not isinstance(payload, dict):
+        payload = {}
+    honeypot = payload.get('website_confirm')
+    raw_email = string_value(alias_value(payload, 'contact_email', 'email'))
+    email = raw_email.lower()
+    company = string_value(alias_value(payload, 'company_name', 'company'))[:200]
+    problem = string_value(payload.get('pain_point'))
     errors = []
-    if honeypot:
+    if (honeypot is not None and not isinstance(honeypot, str)) or string_value(honeypot):
         errors.append('spam_check_failed')
-    if not email or '@' not in email or email.startswith('@') or email.endswith('@'):
+    if (utf16_length(raw_email) > 320 or utf16_length(email) > 320
+            or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
         errors.append('valid_contact_email_required')
     if not company:
         errors.append('company_name_required')
-    if not consent:
+    if not 12 <= utf16_length(problem) <= 1000:
+        errors.append('problem_description_12_to_1000_characters_required')
+    if payload.get('contact_consent') is not True:
         errors.append('affirmative_contact_consent_required')
-    if not privacy:
+    if payload.get('privacy_acknowledged') is not True:
         errors.append('privacy_acknowledgement_required')
     if payload.get('consent_version') != CONTACT_CONSENT_VERSION:
         errors.append('unsupported_consent_version')
@@ -53,14 +68,14 @@ def normalize(payload):
         'company_name': company,
         'contact_email': email,
         'industry': str(payload.get('industry') or '').strip(),
-        'pain_point': str(payload.get('pain_point') or '').strip(),
+        'pain_point': problem,
         'website': str(payload.get('website') or '').strip(),
         'contact_allowed': True,
         'source': 'owned_inbound_opt_in',
         'metadata': {
             'consent_recorded_at': now_iso(),
             'consent_version': CONTACT_CONSENT_VERSION,
-            'campaign': str(payload.get('campaign') or '').strip(),
+            'campaign': string_value(payload.get('campaign'))[:120],
         },
     }, []
 
