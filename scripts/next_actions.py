@@ -3,12 +3,13 @@
 import json
 import os
 import sqlite3
-import urllib.parse
 from datetime import datetime, timezone, timedelta
 try:
     from .setup_fulfillment import delivery_complete
+    from .checkout_link import normalize_checkout_amount, render_checkout
 except ImportError:
     from setup_fulfillment import delivery_complete
+    from checkout_link import normalize_checkout_amount, render_checkout
 
 DB_PATH = os.getenv('REVENUE_DB_PATH', '/files/data/revenue_agent.db')
 FOLLOWUP_HOURS = int(os.getenv('FOLLOWUP_HOURS', '72'))
@@ -32,13 +33,17 @@ def checkout_url(lead, template=CHECKOUT_URL_TEMPLATE, amount=OFFER_PRICE, offer
             or os.getenv('REVENUE_AGENT_EXECUTION_ENABLED', 'false').strip().lower() != 'true'
             or os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').strip().lower() != 'false'):
         return None
-    values = {
-        'lead_id': urllib.parse.quote(str(lead['id']), safe=''),
-        'email': urllib.parse.quote(str(lead['email'] or ''), safe=''),
-        'amount': urllib.parse.quote(str(amount), safe=''),
-        'offer': urllib.parse.quote(str(offer), safe=''),
-    }
-    return template.format(**values)
+    try:
+        url, _ = render_checkout(template, lead['id'], lead['email'], amount, offer)
+        return url
+    except ValueError:
+        return None
+
+
+def invalid_price_review(lead):
+    return {'lead_id': lead['id'], 'action': 'review_reply',
+            'reason': 'Invalid configured checkout amount; correct and verify price before any offer or checkout.',
+            'company': lead['company'], 'external_action_allowed': False}
 
 
 def reply_state(kinds):
@@ -95,6 +100,11 @@ def main():
         if 'managed_plan_interested' in kinds:
             if 'managed_checkout_sent' in kinds:
                 continue
+            try:
+                amount_text = normalize_checkout_amount(MANAGED_MONTHLY_PRICE)
+            except ValueError:
+                actions.append(invalid_price_review(lead))
+                continue
             managed_offer = f'{OFFER_NAME} Managed Plan'
             url = checkout_url(lead, MANAGED_CHECKOUT_URL_TEMPLATE, MANAGED_MONTHLY_PRICE, managed_offer)
             actions.append({
@@ -104,23 +114,28 @@ def main():
                 'company': lead['company'],
                 'email': lead['email'],
                 'checkout_url': url,
-                'amount': float(MANAGED_MONTHLY_PRICE),
+                'amount': float(amount_text),
                 'billing': 'monthly',
                 'offer': managed_offer,
             })
             continue
         if 'sale' in kinds:
+            try:
+                amount_text = normalize_checkout_amount(MANAGED_MONTHLY_PRICE)
+            except ValueError:
+                actions.append(invalid_price_review(lead))
+                continue
             actions.append({
                 'lead_id': lead['id'],
                 'action': 'offer_optional_managed_plan',
                 'reason': 'Setup customer has payment-linked delivery evidence; optional offer remains review-only.',
                 'company': lead['company'],
                 'email': lead['email'],
-                'amount': float(MANAGED_MONTHLY_PRICE),
+                'amount': float(amount_text),
                 'billing': 'monthly',
                 'body': (
                     f'Your {OFFER_NAME} setup is complete. If you want ongoing response and follow-up optimization, '
-                    f'I also offer an optional managed plan at ${MANAGED_MONTHLY_PRICE}/month. '
+                    f'I also offer an optional managed plan at ${amount_text}/month. '
                     'Nothing changes unless you choose to enroll.'
                 ),
             })
@@ -128,6 +143,11 @@ def main():
         reply = reply_state(kinds)
         if reply == 'interested':
             if 'checkout_sent' in kinds:
+                continue
+            try:
+                amount_text = normalize_checkout_amount(OFFER_PRICE)
+            except ValueError:
+                actions.append(invalid_price_review(lead))
                 continue
             url = checkout_url(lead)
             actions.append({
@@ -137,7 +157,7 @@ def main():
                 'company': lead['company'],
                 'email': lead['email'],
                 'checkout_url': url,
-                'amount': float(OFFER_PRICE),
+                'amount': float(amount_text),
                 'offer': OFFER_NAME,
             })
             continue
