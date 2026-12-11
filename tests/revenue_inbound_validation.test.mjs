@@ -218,3 +218,33 @@ test("rejects overlength email instead of silently changing the recipient", () =
   const alias = normalizeLeadPayload({ ...base, email: overlong });
   assert.ok(alias.errors.includes("valid_contact_email_required"));
 });
+
+test("rejects non-string identity fields rather than creating coerced recipients or companies", () => {
+  const base = {
+    contact_email: "buyer@example.test", company_name: "Example Co",
+    pain_point: "Help us respond to incoming inquiries.",
+    contact_consent: true, privacy_acknowledged: true,
+  };
+  for (const invalid of [["buyer@example.test"], {}, 123, true, {toString: "not callable"}]) {
+    assert.ok(normalizeLeadPayload({...base, contact_email: invalid}).errors.includes("valid_contact_email_required"));
+    assert.ok(normalizeLeadPayload({...base, company_name: invalid}).errors.includes("company_name_required"));
+    assert.ok(normalizeLeadPayload({...base, contact_email: undefined, email: invalid}).errors.includes("valid_contact_email_required"));
+    assert.ok(normalizeLeadPayload({...base, company_name: undefined, company: invalid}).errors.includes("company_name_required"));
+    assert.equal(text(invalid), "");
+  }
+  assert.deepEqual(normalizeLeadPayload(base).errors, []);
+});
+
+test("malformed honeypot values are rejected without conversion exceptions", () => {
+  const base = {
+    contact_email: "buyer@example.test", company_name: "Example Co",
+    pain_point: "Help us respond to incoming inquiries.",
+    contact_consent: true, privacy_acknowledged: true,
+  };
+  for (const website_confirm of [[], {}, false, 0, {toString: "not callable"}]) {
+    assert.ok(normalizeLeadPayload({...base, website_confirm}).errors.includes("spam_check_failed"));
+  }
+  for (const website_confirm of [undefined, null, "", "  "]) {
+    assert.deepEqual(normalizeLeadPayload({...base, website_confirm}).errors, []);
+  }
+});
