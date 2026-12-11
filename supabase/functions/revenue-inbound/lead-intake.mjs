@@ -1,3 +1,5 @@
+export const CONTACT_CONSENT_VERSION = "contact-v1";
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isAllowedLeadOrigin(origin) {
@@ -26,6 +28,8 @@ export function normalizeLeadPayload(value) {
   if (problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
   if (payload.contact_consent !== true) errors.push("affirmative_contact_consent_required");
   if (payload.privacy_acknowledged !== true) errors.push("privacy_acknowledgement_required");
+
+  if (payload.consent_version !== CONTACT_CONSENT_VERSION) errors.push("unsupported_consent_version");
 
   return { payload, email, company, errors };
 }
