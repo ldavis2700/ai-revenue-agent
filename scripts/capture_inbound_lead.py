@@ -41,7 +41,8 @@ def normalize(payload):
     honeypot = payload.get('website_confirm')
     raw_email = string_value(alias_value(payload, 'contact_email', 'email'))
     email = raw_email.lower()
-    company = string_value(alias_value(payload, 'company_name', 'company'))[:200]
+    raw_company = string_value(alias_value(payload, 'company_name', 'company'))
+    company = raw_company.encode('utf-16-le', errors='surrogatepass')[:400].decode('utf-16-le', errors='ignore')
     problem = string_value(payload.get('pain_point'))
     errors = []
     if (honeypot is not None and not isinstance(honeypot, str)) or string_value(honeypot):
@@ -49,7 +50,7 @@ def normalize(payload):
     if (has_lone_surrogate(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
             or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
         errors.append('valid_contact_email_required')
-    if not company or has_lone_surrogate(company):
+    if not company or has_lone_surrogate(raw_company):
         errors.append('company_name_required')
     if has_lone_surrogate(problem) or not 12 <= utf16_length(problem) <= 1000:
         errors.append('problem_description_12_to_1000_characters_required')

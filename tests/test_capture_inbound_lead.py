@@ -145,5 +145,19 @@ class InboundLeadTests(unittest.TestCase):
         self.assertIsNotNone(lead)
         self.assertEqual(errors, [])
 
+    def test_company_cap_preserves_whole_characters(self):
+        base = {'contact_email': 'synthetic@example.test', 'pain_point': 'Need help responding to inquiries',
+                'contact_consent': True, 'privacy_acknowledged': True, 'consent_version': 'contact-v1'}
+        for company, expected in (
+            ('x' * 199 + '\U0001f680tail', 'x' * 199),
+            ('x' * 198 + '\U0001f680tail', 'x' * 198 + '\U0001f680'),
+        ):
+            lead, errors = capture_inbound_lead.normalize({**base, 'company_name': company})
+            self.assertEqual(errors, [])
+            self.assertEqual(lead['company_name'], expected)
+        lead, errors = capture_inbound_lead.normalize({**base, 'company_name': 'x' * 201 + '\ud800'})
+        self.assertIsNone(lead)
+        self.assertEqual(errors, ['company_name_required'])
+
 if __name__ == '__main__':
     unittest.main()

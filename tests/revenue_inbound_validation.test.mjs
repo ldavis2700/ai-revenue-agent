@@ -277,3 +277,16 @@ test("rejects malformed Unicode in required fields without rejecting valid suppl
   }
   assert.deepEqual(normalizeLeadPayload({ ...base, company_name: "Synthetic \u{1F680}", pain_point: "Need help with \u{1F680} inquiries" }).errors, []);
 });
+
+test("company cap preserves whole characters and rejects malformed input even past the cap", () => {
+  const base = { contact_email: "synthetic@example.test", pain_point: "Need help responding to inquiries", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const [company_name, expected] of [
+    ["x".repeat(199) + "\u{1F680}tail", "x".repeat(199)],
+    ["x".repeat(198) + "\u{1F680}tail", "x".repeat(198) + "\u{1F680}"],
+  ]) {
+    const result = normalizeLeadPayload({ ...base, company_name });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.company, expected);
+  }
+  assert.deepEqual(normalizeLeadPayload({ ...base, company_name: "x".repeat(201) + "\ud800" }).errors, ["company_name_required"]);
+});
