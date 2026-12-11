@@ -157,6 +157,46 @@ jobs:
           }
           NODE
 
+
+      - name: Verify live malformed identity types without creating leads
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const endpoint = `https://${process.env.SUPABASE_PROJECT_ID}.supabase.co/functions/v1/revenue-inbound`;
+          const cases = [
+            ['array email', { contact_email: ['synthetic@example.test'] }, 'valid_contact_email_required'],
+            ['array email alias', { email: ['synthetic@example.test'] }, 'valid_contact_email_required'],
+            ['object email', { contact_email: { toString: 1 } }, 'valid_contact_email_required'],
+            ['array company', { company_name: ['Synthetic'] }, 'company_name_required'],
+            ['object company alias', { company: { toString: 1 } }, 'company_name_required'],
+            ['boolean honeypot', { website_confirm: false }, 'spam_check_failed'],
+            ['array honeypot', { website_confirm: [] }, 'spam_check_failed'],
+          ];
+          for (const origin of [process.env.ALLOWED_ORIGIN, 'https://apex-content-worker-production.up.railway.app']) {
+            for (const [label, malformed, expected] of cases) {
+              // Both consent gates are false; never submit a valid lead, even on older code.
+              const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', origin },
+                body: JSON.stringify({ ...malformed, pain_point: 'Synthetic rejection only', contact_consent: false, privacy_acknowledged: false }),
+                redirect: 'error',
+                signal: AbortSignal.timeout(15000),
+              });
+              assert.equal(response.status, 422, label);
+              assert.equal(response.headers.get('access-control-allow-origin'), origin, label);
+              const body = await response.json();
+              assert.equal(body.accepted, false, label);
+              assert.ok(Array.isArray(body.errors), label);
+              for (const required of [expected, 'affirmative_contact_consent_required', 'privacy_acknowledgement_required']) {
+                assert.ok(body.errors.includes(required), `${label}: missing ${required}`);
+              }
+              console.log(`Rejected safely: ${origin} / ${label}`);
+            }
+          }
+          NODE
+
       - name: Record deployed commit
         run: |
           {
@@ -169,4 +209,5 @@ jobs:
             echo "- Consent enforcement: passed"
             echo "- Problem validation and boundary checks: passed (both owned origins; no valid lead submitted)"
             echo "- Email length rejection and boundary checks: passed (both owned origins; no valid lead submitted)"
+            echo "- Malformed identity and honeypot types rejected (both owned origins; no valid lead submitted)"
           } >> "$GITHUB_STEP_SUMMARY"
