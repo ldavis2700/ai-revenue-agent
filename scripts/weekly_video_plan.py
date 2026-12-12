@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monthly genre evidence and ten-video weekly planning; no implicit publication."""
+"""Monthly genre evidence and capacity-admitted weekly planning; no implicit publication."""
 import argparse
 from datetime import date, datetime, timedelta, timezone
 import hashlib
@@ -11,14 +11,21 @@ from zoneinfo import ZoneInfo
 
 TZ=ZoneInfo('America/Los_Angeles')
 CHANNEL='UC1TPDWauf7kEnOYjbE1zU7w'
-WEEKLY_TARGET=10
+WEEKLY_TARGET=10  # historical baseline; expansion must be explicitly admitted
+MAX_DAILY_TARGET=10
 
-def slots(week):
+def _validate_target(target):
+    if type(target) is not int or (target != WEEKLY_TARGET and not (7 <= target <= 7 * MAX_DAILY_TARGET and target % 7 == 0)):
+        raise ValueError("target must be legacy 10 or a whole daily target of 1–10")
+    return target
+
+def slots(week,target=WEEKLY_TARGET):
+    _validate_target(target)
     monday=date.fromisoformat(week)
     if monday.weekday()!=0:raise ValueError('week must be a Monday')
     result=[]
     for day in range(7):
-        hours=((12,18),(17,),(12,18),(17,),(17,),(11,18),(14,))[day]
+        hours=((12,18),(17,),(12,18),(17,),(17,),(11,18),(14,))[day] if target==WEEKLY_TARGET else tuple(9 + (i*10)//(target//7) for i in range(target//7))
         for hour in hours:
             when=datetime.combine(monday+timedelta(days=day),datetime.min.time(),TZ).replace(hour=hour)
             result.append({'id':f'{week}-{len(result)+1:02}', 'due_at':when.isoformat()})
@@ -38,18 +45,27 @@ def connect(path):
     ''')
     if 'active' not in {r['name'] for r in db.execute('PRAGMA table_info(slots)')}:
         db.execute('ALTER TABLE slots ADD COLUMN active INTEGER NOT NULL DEFAULT 1')
+    if 'weekly_target' not in {r['name'] for r in db.execute('PRAGMA table_info(weeks)')}:
+        db.execute('ALTER TABLE weeks ADD COLUMN weekly_target INTEGER NOT NULL DEFAULT 10')
     return db
 
 def _has_started(row):
     return any(row[key] is not None for key in
                ('concept','job_id','media_url','qa_at','published_at','receipt','video_id'))
 
-def init(db,week):
-    """Reconcile without resetting, deleting, or retiming any started weekly work."""
-    target=slots(week)
-    ids={item['id'] for item in target}
+def init(db,week,daily_target=None):
+    """Admit expansion only for a new week; never rewrite a committed weekly target."""
+    if daily_target is not None and (type(daily_target) is not int or not 1<=daily_target<=MAX_DAILY_TARGET):
+        raise ValueError("daily_target must be an integer from 1 to 10")
+    requested=WEEKLY_TARGET if daily_target is None else daily_target*7
+    slots(week,requested)  # validate before creating records
     with db:
-        db.execute('INSERT OR IGNORE INTO weeks(week,channel) VALUES (?,?)',(week,CHANNEL))
+        db.execute('INSERT OR IGNORE INTO weeks(week,channel,weekly_target) VALUES (?,?,?)',(week,CHANNEL,requested))
+        stored=db.execute('SELECT weekly_target FROM weeks WHERE week=?',(week,)).fetchone()[0]
+        if daily_target is not None and stored!=requested:
+            raise ValueError("existing week target is immutable; use a new week")
+        target=slots(week,stored)
+        ids={item['id'] for item in target}
         db.executemany('INSERT OR IGNORE INTO slots(id,week,due_at) VALUES (?,?,?)',
                        [(item['id'],week,item['due_at']) for item in target])
         existing=list(db.execute('SELECT * FROM slots WHERE week=?',(week,)))
@@ -66,7 +82,7 @@ def init(db,week):
                            (desired,row['id']))
     rows=list(db.execute('SELECT * FROM slots WHERE week=?',(week,)))
     live=sum(bool(row['active']) for row in rows)
-    return {'week':week,'target':WEEKLY_TARGET,'planned_slots':live,
+    return {'week':week,'target':stored,'planned_slots':live,
             'preserved_legacy_slots':sum(not bool(row['active']) for row in rows),
             'started_surplus':sum(row['id'] not in ids and bool(row['active']) for row in rows),
             'timezone':str(TZ),
@@ -111,12 +127,15 @@ def assign(db,week,brief,now=None):
     genre=row['genre']
     if brief.get('genre')!=genre:raise ValueError('genre mismatch')
     concepts=brief.get('concepts',[])
-    if len(concepts)!=WEEKLY_TARGET:raise ValueError('exactly 10 original concepts required')
+    week_row=db.execute('SELECT * FROM weeks WHERE week=?',(week,)).fetchone()
+    if not week_row:raise ValueError('initialize week first')
+    count=_validate_target(week_row['weekly_target'])
+    if len(concepts)!=count:raise ValueError(f'exactly {count} original concepts required')
     normalized=[' '.join(c.lower().split()) if isinstance(c,str) else '' for c in concepts]
     if any(len(c)<20 or len(c)>1000 for c in concepts if isinstance(c,str)) or any(not isinstance(c,str) for c in concepts):
         raise ValueError('concrete original concepts required')
     digests=[hashlib.sha256(c.encode()).hexdigest() for c in normalized]
-    if len(set(digests))!=WEEKLY_TARGET:raise ValueError('duplicate concepts')
+    if len(set(digests))!=count:raise ValueError('duplicate concepts')
     with db:
         week_row=db.execute('SELECT * FROM weeks WHERE week=?',(week,)).fetchone()
         if not week_row:raise ValueError('initialize week first')
@@ -128,7 +147,7 @@ def assign(db,week,brief,now=None):
         for i,(idea,digest) in enumerate(zip(concepts,digests),1):
             db.execute('UPDATE slots SET concept=?,concept_digest=?,job_id=? WHERE id=? AND active=1',
                        (idea.strip(),digest,f'weekly-{week}-{i:02}',f'{week}-{i:02}'))
-    return {'week':week,'assigned':WEEKLY_TARGET,'genre':genre}
+    return {'week':week,'assigned':count,'genre':genre}
 
 
 def ready(db,slot,media_url,qa_at):
@@ -170,7 +189,9 @@ def receipt(db,slot,evidence):
 
 def status(db,week):
     rows=[dict(r) for r in db.execute('SELECT * FROM slots WHERE week=? ORDER BY due_at',(week,))]
-    return {'week':week,'target':WEEKLY_TARGET,'planned':sum(bool(r['active']) for r in rows),'concepts_assigned':sum(bool(r['concept']) for r in rows if r['active']),
+    week_row=db.execute('SELECT weekly_target FROM weeks WHERE week=?',(week,)).fetchone()
+    target=_validate_target(week_row[0]) if week_row else WEEKLY_TARGET
+    return {'week':week,'target':target,'planned':sum(bool(r['active']) for r in rows),'concepts_assigned':sum(bool(r['concept']) for r in rows if r['active']),
             'media_ready':sum(bool(r['qa_at']) for r in rows if r['active']),'publication_receipts':sum(bool(r['receipt']) for r in rows),
             'payout_status':'unverified','publication_mode':'external_authorized_connector','slots':rows}
 
@@ -179,6 +200,7 @@ def main():
     sub=p.add_subparsers(dest='action',required=True)
     for action in ('init','status'):
         q=sub.add_parser(action);q.add_argument('--week',required=True)
+        if action=='init':q.add_argument('--daily-target',type=int,help='Explicit capacity-admitted target for a new week only')
     q=sub.add_parser('month');q.add_argument('--month',required=True);q.add_argument('--brief',required=True)
     q=sub.add_parser('assign');q.add_argument('--week',required=True);q.add_argument('--brief',required=True)
     q=sub.add_parser('ready');q.add_argument('--slot',required=True);q.add_argument('--media-url',required=True)
@@ -186,7 +208,7 @@ def main():
     q=sub.add_parser('receipt');q.add_argument('--slot',required=True);q.add_argument('--file',required=True)
     a=p.parse_args()
     with connect(a.db) as db:
-        if a.action=='init':result=init(db,a.week)
+        if a.action=='init':result=init(db,a.week,a.daily_target)
         elif a.action=='status':result=status(db,a.week)
         elif a.action=='month':result=record_monthly_genre(db,a.month,json.loads(Path(a.brief).read_text()))
         elif a.action=='assign':result=assign(db,a.week,json.loads(Path(a.brief).read_text()))
