@@ -70,5 +70,33 @@ class ReviewTriageTests(unittest.TestCase):
                 self.assertFalse(item["customer_send_enabled"])
 
 
+    def test_unknown_and_multiple_topics_require_routing_review(self):
+        for body in ("Please help me with something", "I have a billing issue and want to cancel"):
+            with self.subTest(body=body):
+                item = triage({"id": "fictional-route", "synthetic": True, "message": body})
+                self.assertEqual(item["topic_hint"], "other")
+                self.assertEqual(item["internal_queue"], "routing_review")
+                self.assertTrue(item["ambiguous_topic_hint"])
+                self.assertEqual(item["urgency_hint"], "standard_review")
+                self.assertTrue(item["human_approval_required"])
+                self.assertFalse(item["customer_send_enabled"])
+
+    def test_recognized_opt_out_suppresses_draft_even_with_topic(self):
+        for body in ("Unsubscribe", "Stop contacting me", "I want a refund. Do not contact me", "Stop emailing me", "Don't contact me", "Stop messaging me"):
+            with self.subTest(body=body):
+                item = triage({"id": "fictional-optout", "synthetic": True, "message": body})
+                self.assertTrue(item["opt_out_hint"])
+                self.assertEqual(item["internal_queue"], "routing_review")
+                self.assertEqual(item["draft_for_review"], "")
+                self.assertTrue(item["human_approval_required"])
+                self.assertFalse(item["customer_send_enabled"])
+
+    def test_routing_review_preserves_security_urgency(self):
+        item = triage({"id": "fictional-urgent", "synthetic": True, "message": "My account was hacked. Unsubscribe"})
+        self.assertEqual(item["urgency_hint"], "review_soon")
+        self.assertEqual(item["internal_queue"], "routing_review")
+        self.assertEqual(item["draft_for_review"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
