@@ -102,7 +102,8 @@ test("trims and bounds stored text", () => {
 // Fake table simulates the existing unique (property_id,email_hash) constraint.
 // No customer records are read or written by this test.
 test("duplicate request preserves a revoked consent and processed status", async () => {
-  const original = { id: "existing", status: "opted_out", contact_allowed: false, pain_point: "old" };
+  // The deployed CHECK constraint represents revoked consent with suppressed + contact_allowed=false.
+  const original = { id: "existing", status: "suppressed", contact_allowed: false, pain_point: "old" };
   let persisted = { ...original };
   let options, selected;
   const fakeTable = {
