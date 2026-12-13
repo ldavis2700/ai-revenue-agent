@@ -58,6 +58,23 @@ class PublicResearchTests(unittest.TestCase):
             row=db.execute("SELECT succeeded_at,next_due FROM public_research_sources WHERE source_id='upwork_research'").fetchone()
         self.assertEqual(row,(100000,133600))
 
+    def test_unavailable_source_is_not_fresh_or_routed_until_recovery(self):
+        research.run(self.path, fetcher=self.fetch, clock=lambda:100000)
+        def failed(url):
+            if 'upwork.com' in url:
+                raise HTTPError(url, 403, 'blocked', None, None)
+            return self.fetch(url)
+        research.run(self.path, fetcher=failed, clock=lambda:130000)
+        candidates = [{'id':'research_reports','name':'Research reports'}]
+        with research.connect(self.path) as db:
+            self.assertEqual(research.summary(db,clock=lambda:130001)['fresh_sources'],2)
+            self.assertEqual(research.review_queue(db,candidates,clock=lambda:130001)[0]['references'],[])
+            self.assertEqual(db.execute("SELECT succeeded_at FROM public_research_sources WHERE source_id='upwork_research'").fetchone()[0],100000)
+        research.run(self.path, fetcher=self.fetch, clock=lambda:134000)
+        with research.connect(self.path) as db:
+            self.assertEqual(research.summary(db,clock=lambda:134001)['fresh_sources'],3)
+            self.assertEqual(len(research.review_queue(db,candidates,clock=lambda:134001)[0]['references']),1)
+
     def test_safe_diagnostics_are_durable_and_recover(self):
         def rejected(url):
             if 'upwork.com' in url:

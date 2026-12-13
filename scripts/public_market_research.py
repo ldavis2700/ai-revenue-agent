@@ -330,7 +330,8 @@ def summary(db, clock=time.time):
     except sqlite3.OperationalError:
         failure_rows = []
     return {'sources_checked': len(rows), 'fresh_sources': sum(
-        row[2] is not None and 0 <= clock()-row[2] < 2*REFRESH_SECONDS for row in rows),
+        row[1] in ('changed', 'unchanged') and row[2] is not None
+        and 0 <= clock()-row[2] < 2*REFRESH_SECONDS for row in rows),
         'unavailable_sources': sum(row[1] == 'unavailable' for row in rows),
         'items': total, 'status': 'discovery_only',
         'unavailable_details': [{'source': source, 'code': code}
@@ -348,7 +349,8 @@ def review_queue(db, candidates, clock=time.time):
     try:
         rows = db.execute('''SELECT i.url,i.title,i.publisher_date,s.topic
             FROM public_research_items i JOIN public_research_sources s USING(source_id)
-            WHERE s.succeeded_at BETWEEN ? AND ? AND i.last_seen_at=s.succeeded_at
+            WHERE s.status IN ('changed','unchanged')
+              AND s.succeeded_at BETWEEN ? AND ? AND i.last_seen_at=s.succeeded_at
             ORDER BY i.discovered_at DESC,i.url LIMIT 150''',
             (now-2*REFRESH_SECONDS, now)).fetchall()
     except sqlite3.OperationalError:
