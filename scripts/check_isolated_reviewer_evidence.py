@@ -13,6 +13,10 @@ VERSION = 'contact-v1'
 NEGATIVE = {'missing_version', 'stale_version', 'declined_contact', 'declined_privacy'}
 
 
+def canonical_ref(value):
+    return isinstance(value, str) and bool(value) and value == value.strip() and value.isprintable()
+
+
 def check(e):
     errors = []
     def require(condition, label):
@@ -48,11 +52,11 @@ def check(e):
                 and r.get('consent_version') == VERSION, 'reviewer_attribution_mismatch')
         require(r.get('acknowledged') is True and r.get('test_only') is True,
                 'reviewer_acknowledgement_missing')
-        require(all(isinstance(r.get(k), str) and bool(r[k].strip()) for k in
+        require(all(canonical_ref(r.get(k)) for k in
                     ('reviewer_ref', 'receipt_ref')),
                 'reviewer_evidence_refs_missing')
-        require(isinstance(p.get('submitter_ref'), str) and bool(p['submitter_ref'].strip())
-                and p['submitter_ref'] != r.get('reviewer_ref'), 'independent_reviewer_not_distinct')
+        require(canonical_ref(p.get('submitter_ref')) and canonical_ref(r.get('reviewer_ref'))
+                and p['submitter_ref'] != r['reviewer_ref'], 'independent_reviewer_not_distinct')
     negatives = e.get('negative')
     if not isinstance(negatives, dict) or set(negatives) != NEGATIVE:
         return errors + ['negative_scenarios_incomplete']
@@ -91,6 +95,10 @@ class SelfTest(unittest.TestCase):
             (('positive', 'previously_received'), True), (('positive', 'reviewer_receipt'), None),
             (('positive', 'reviewer_receipt', 'campaign'), 'wrong'),
             (('positive', 'reviewer_receipt', 'reviewer_ref'), 'fixture-submitter'),
+            (('positive', 'reviewer_receipt', 'reviewer_ref'), 'fixture-submitter '),
+            (('positive', 'submitter_ref'), ' fixture-reviewer'),
+            (('positive', 'reviewer_receipt', 'reviewer_ref'), 'fixture-reviewer\u200b'),
+            (('positive', 'reviewer_receipt', 'receipt_ref'), 'fixture-receipt\n'),
             (('negative', 'missing_version', 'lead_delta'), 1),
             (('negative', 'stale_version', 'reviewer_delta'), 1),
             (('negative', 'declined_contact', 'external_dispatch_delta'), 1),
