@@ -23,6 +23,7 @@ STAGES = (
     ('portfolio_review', 'scripts/dynamic_portfolio.py'),
     ('research', 'scripts/public_market_research.py'),
     ('financing_readiness', 'scripts/business_financing_cycle.py'),
+    ('settlement_intake', 'scripts/settlement_intake.py'),
     ('learn', 'scripts/experiment_learning.py'),
     ('self_review', 'scripts/self_improvement_cycle.py'),
 )
