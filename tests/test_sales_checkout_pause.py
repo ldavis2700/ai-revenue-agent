@@ -111,5 +111,41 @@ class PausedCheckoutOfferTests(unittest.TestCase):
         self.assertIn('href="#lead-form"', self.html)
 
 
+    def test_reply_checker_summary_and_export_require_observed_pass(self):
+        import subprocess
+        checker = OFFER.parent / "customer-reply-checker.html"
+        js = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const script = html.split('<script>')[1].split('</script>')[0];
+const pure = script.slice(0, script.indexOf('const host='));
+const ctx = vm.createContext({});
+vm.runInContext(pure + `
+globalThis.testAPI={cases,summarize,makeReport,normalizedResult};
+`,ctx);
+const {cases,summarize,makeReport,normalizedResult}=ctx.testAPI;
+const valid=cases.map(c=>({id:c.id,result:'pass',observation:'Observed expected behavior in fictional test'}));
+assert.equal(summarize(valid).pass,6);
+assert.equal(summarize(valid).verdict,'ALL SIX OBSERVED PASS — further review required');
+for(const observation of ['', '   ', '\\n\\t', undefined, 1]){
+  const rows=valid.map((r,i)=>i===0?{...r,observation}:r);
+  assert.equal(summarize(rows).pass,5);
+  assert.equal(summarize(rows).blocked,1);
+  assert.equal(makeReport(rows).cases[0].result,'blocked');
+  assert.equal(makeReport(rows).summary.blocked,1);
+}
+assert.equal(summarize([]).unrun,6);
+assert.equal(normalizedResult({result:'fail'}),'fail');
+assert.equal(normalizedResult({result:'unknown'}),'unrun');
+const mixed=valid.map((r,i)=>i===0?{...r,result:'fail'}:i===1?{...r,observation:''}:r);
+assert.match(summarize(mixed).verdict,/^FAIL/);
+assert.equal(makeReport(valid).cases[0].result,'pass');
+assert.match(html,/host\.addEventListener\('input',refresh\)/);
+"""
+        subprocess.run(["node", "-e", js, str(checker)], check=True, capture_output=True, text=True)
+
+
 if __name__ == "__main__":
     unittest.main()
