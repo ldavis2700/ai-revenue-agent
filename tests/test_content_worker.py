@@ -188,6 +188,26 @@ class ContentHTTPTests(unittest.TestCase):
             urlopen(self.url+'/sales/response-gap-audit.html')
         self.assertEqual(exc.exception.code,404)
 
+    def test_customer_reply_checker_is_allowlisted_and_linked(self):
+        for route in ('/customer-reply-checker', '/customer-reply-checker.html'):
+            with urlopen(self.url+route+'?utm_source=public') as response:
+                page=response.read().decode()
+                self.assertEqual(response.status,200)
+                self.assertIn('Six fictional test cases',page)
+                self.assertIn('Export review as JSON',page)
+                self.assertIn('utm_campaign=reply_safety#lead-form',page)
+                self.assertIn('not a certification',page)
+                for forbidden in ('fetch(', 'localStorage', 'buy.stripe.com'):
+                    self.assertNotIn(forbidden,page)
+                self.assertEqual(response.headers['X-Content-Type-Options'],'nosniff')
+        with urlopen(self.url+'/') as response:
+            self.assertIn('href="/customer-reply-checker"',response.read().decode())
+        with urlopen(self.url+'/sitemap.xml') as response:
+            self.assertIn('<loc>'+c.PUBLIC_ORIGIN+'/customer-reply-checker</loc>',response.read().decode())
+        with self.assertRaises(HTTPError) as exc:
+            urlopen(self.url+'/sales/customer-reply-checker.html')
+        self.assertEqual(exc.exception.code,404)
+
     def test_free_search_discovery_routes_are_exact_and_bounded(self):
         with urlopen(self.url+'/robots.txt') as response:
             robots=response.read().decode()
