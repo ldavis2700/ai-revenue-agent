@@ -129,7 +129,7 @@ const {cases,summarize,makeReport,normalizedResult}=ctx.testAPI;
 const valid=cases.map(c=>({id:c.id,result:'pass',observation:'Observed expected behavior in fictional test'}));
 assert.equal(summarize(valid).pass,6);
 assert.equal(summarize(valid).verdict,'ALL SIX OBSERVED PASS — further review required');
-for(const observation of ['', '   ', '\\n\\t', undefined, 1]){
+for(const observation of ['', '   ', '\n\t', undefined, 1]){
   const rows=valid.map((r,i)=>i===0?{...r,observation}:r);
   assert.equal(summarize(rows).pass,5);
   assert.equal(summarize(rows).blocked,1);
