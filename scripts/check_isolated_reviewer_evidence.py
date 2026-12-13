@@ -7,7 +7,7 @@ import sys
 import unittest
 from copy import deepcopy
 
-CANDIDATE = '2a6be8720eb03ec7107d564eea325158dd555337'
+CANDIDATE = '531a629f6d6d1e7d60ef1e8223b53701cb170a09'
 PROJECT = 'cucvayuoqowkqxojkaem'
 VERSION = 'contact-v1'
 NEGATIVE = {'missing_version', 'stale_version', 'declined_contact', 'declined_privacy'}
