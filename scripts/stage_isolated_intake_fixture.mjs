@@ -5,13 +5,13 @@
 import {readFileSync, mkdirSync, writeFileSync, existsSync, realpathSync} from "node:fs";
 import {join, resolve, dirname, relative} from "node:path";
 import {createHash} from "node:crypto";
-// Exact Git blobs independently retrieved at 004f2766172f6fc8f4c6f58853d357196ed4c7e9. A change requires a reviewed new pin.
+// Exact Git blobs independently retrieved at 531a629f6d6d1e7d60ef1e8223b53701cb170a09. A change requires a reviewed new pin.
 const sourcePins={
-  "sales/offer.html": "33335bc36b77dcd4cb9e5feb236588408b91e8d2",
-  "content_worker.py": "ab64eb53b16a0cc5bb1512c6283877014b619440",
-  "supabase/functions/revenue-inbound/lead-intake.mjs": "5da321c523c018d964e652a33d6a257ef0fcabf9",
+  "sales/offer.html": "048af55c640679245594a14f84334827d4c34234",
+  "content_worker.py": "1381ce3712d5eaf9a1af2d04205a22875cf85bb8",
+  "supabase/functions/revenue-inbound/lead-intake.mjs": "4e9d8d743168ee1239e8e761d816e43a59011af0",
   "supabase/functions/revenue-inbound/index.ts": "3740d8f17455f965b16b21eeae88b0675d93567e",
-  "scripts/capture_inbound_lead.py": "e7dd07121d12ae2c548aade9f70e5cf4888fb2af"
+  "scripts/capture_inbound_lead.py": "b0f8d443e92fb9b1570af9c3c60a9b27e7a6ef25"
 };
 const paths=["sales/offer.html","content_worker.py","supabase/functions/revenue-inbound/lead-intake.mjs","supabase/functions/revenue-inbound/index.ts","scripts/capture_inbound_lead.py"];
 function stage(files,web){const prod="https://wuzmqruxdclstezitsbf.supabase.co",dry="https://cucvayuoqowkqxojkaem.supabase.co";if(!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(web)||[prod,dry,"https://ai-revenue-agent-seven.vercel.app","https://apex-content-worker-production.up.railway.app"].includes(web))throw Error("invalid test origin");const out={...files};const replaceOnce=(s,a,b)=>{if(s.split(a).length!==2)throw Error("unexpected source shape");return s.replace(a,b)};out["sales/offer.html"]=replaceOnce(out["sales/offer.html"],`data-lead-endpoint="${prod}/functions/v1/revenue-inbound"`,`data-lead-endpoint="${dry}/functions/v1/revenue-inbound"`);out["content_worker.py"]=replaceOnce(out["content_worker.py"],`connect-src ${prod};`,`connect-src ${dry};`);let p="supabase/functions/revenue-inbound/lead-intake.mjs";out[p]=replaceOnce(out[p],`return origin === "https://ai-revenue-agent-seven.vercel.app"\n    || origin === "https://apex-content-worker-production.up.railway.app";`,`return origin === "${web}";`);p="supabase/functions/revenue-inbound/index.ts";out[p]=replaceOnce(out[p],`  const secretKey = getSecretKey();`,`  if (url !== "${dry}") return json({ accepted: false, errors: ["isolated_project_required"] }, 503, origin);\n  const secretKey = getSecretKey();`);// The offline Python fixture must never inherit a production SQLite mount or env override.
