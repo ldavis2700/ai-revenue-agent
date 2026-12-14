@@ -208,6 +208,30 @@ class ContentHTTPTests(unittest.TestCase):
             urlopen(self.url+'/sales/customer-reply-checker.html')
         self.assertEqual(exc.exception.code,404)
 
+    def test_quote_followup_checker_has_exact_routes_and_consented_preview(self):
+        for route in ('/quote-followup-checker', '/quote-followup-checker.html'):
+            with urlopen(self.url+route+'?utm_source=public') as response:
+                page=response.read().decode()
+                self.assertEqual(response.status,200)
+                self.assertIn('Quote follow-up checker',page)
+                self.assertIn('utm_campaign=quote_followup#lead-form',page)
+                self.assertIn('Fictional example',page)
+                self.assertIn('does not pass your entered conditions',page)
+                for forbidden in ('fetch(', 'localStorage', 'buy.stripe.com'):
+                    self.assertNotIn(forbidden,page)
+                self.assertEqual(response.headers['X-Content-Type-Options'],'nosniff')
+            with urlopen(Request(self.url+route,method='HEAD')) as response:
+                self.assertEqual(response.status,200)
+                self.assertEqual(response.read(),b'')
+        with urlopen(self.url+'/home-services') as response:
+            self.assertIn('href="/quote-followup-checker"',response.read().decode())
+        with urlopen(self.url+'/sitemap.xml') as response:
+            self.assertIn('<loc>'+c.PUBLIC_ORIGIN+'/quote-followup-checker</loc>',response.read().decode())
+        for route in ('/sales/quote-followup-checker.html','/content/resources/quote-followup-checker.html','/quote-followup-checker/../queue.db'):
+            with self.assertRaises(HTTPError) as exc:
+                urlopen(self.url+route)
+            self.assertEqual(exc.exception.code,404)
+
     def test_free_search_discovery_routes_are_exact_and_bounded(self):
         with urlopen(self.url+'/robots.txt') as response:
             robots=response.read().decode()

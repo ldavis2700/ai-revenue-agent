@@ -26,7 +26,7 @@ MIN_FREE_DISK = 150_000_000
 MAX_EGRESS_DAY = 100_000_000
 PUBLIC_ORIGIN = 'https://apex-content-worker-production.up.railway.app'
 PUBLIC_PAGES = {'/': 'offer.html', '/offer.html': 'offer.html'}
-for _page in ('privacy', 'home-services', 'industries', 'partners', 'response-gap-audit', 'customer-reply-checker'):
+for _page in ('privacy', 'home-services', 'industries', 'partners', 'response-gap-audit', 'customer-reply-checker', 'quote-followup-checker'):
     PUBLIC_PAGES['/' + _page] = _page + '.html'
     PUBLIC_PAGES['/' + _page + '.html'] = _page + '.html'
 PUBLIC_CRAWL_FILES = {

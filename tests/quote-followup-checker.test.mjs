@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
-const html=readFileSync(process.argv[2] || new URL('../content/resources/quote-followup-checker.html',import.meta.url),'utf8');
+const html=readFileSync(process.argv[2] || new URL('../sales/quote-followup-checker.html',import.meta.url),'utf8');
 const scripts=[...html.matchAll(/<script(?: id="logic")?>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
 assert.equal(scripts.length,2);
 function setup(){const elements=new Map();const document={getElementById(id){if(!elements.has(id))elements.set(id,{value:'',children:[],click(){this.onclick()},replaceChildren(...children){this.children=children}});return elements.get(id)},createElement(){return {textContent:''}}};const ctx={document}; for(const script of scripts)runInNewContext(script,ctx);return {ctx,el:id=>document.getElementById(id)}}
