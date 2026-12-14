@@ -99,6 +99,25 @@ class PublicResearchTests(unittest.TestCase):
             self.assertEqual(research.summary(db, clock=lambda: 110001)['unavailable_details'], [])
             self.assertEqual(db.execute('SELECT COUNT(*) FROM public_research_failures').fetchone()[0], 0)
 
+    def test_refused_redirect_reports_robots_or_source_without_target(self):
+        for phase in ('robots', 'source'):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder:
+                calls = []
+                def redirected(url):
+                    calls.append(url)
+                    if 'stripe.com' in url and (url.endswith('robots.txt') == (phase == 'robots')):
+                        raise ValueError('redirect_requires_review')
+                    return self.fetch(url)
+                path = str(Path(folder) / 'research.db')
+                result = research.run(path, fetcher=redirected, clock=lambda: 100000)
+                row = next(r for r in result['sources'] if r['source'] == 'stripe_pricing')
+                self.assertEqual(row['failure_code'], phase + '_redirect_requires_review')
+                self.assertEqual(sum('stripe.com' in u for u in calls), 1 if phase == 'robots' else 2)
+                with research.connect(path) as db:
+                    self.assertIn({'source': 'stripe_pricing', 'code': row['failure_code']},
+                                  research.summary(db, clock=lambda: 100001)['unavailable_details'])
+                self.assertEqual(research.run(path, fetcher=redirected, clock=lambda: 100001)['sources'], [])
+
     def test_failure_code_never_uses_untrusted_exception_text(self):
         self.assertEqual(research.classify_failure(ValueError('secret-from-source')), 'invalid_source')
         self.assertEqual(research.classify_failure(ValueError('robots_disallowed')), 'robots_disallowed')
