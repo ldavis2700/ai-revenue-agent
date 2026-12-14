@@ -27,6 +27,19 @@ class ContentWorkerTests(unittest.TestCase):
     def test_input_limits(self):
         self.m['scenes'][0]['narration']='x'*241
         with self.assertRaises(ValueError):c.validate(self.m)
+    def test_local_voice_allowlist_and_legacy_digest(self):
+        self.m.pop('flite_voice', None)
+        legacy = c.validate(self.m)
+        self.assertEqual(c.narration_voice(self.m), 'slt')
+        self.m['flite_voice']='slt'
+        self.assertEqual(c.validate(self.m),legacy)
+        self.m['flite_voice']='rms'
+        self.assertEqual(c.narration_voice(self.m),'rms')
+        self.assertNotEqual(c.validate(self.m),legacy)
+        for bad in (None, True, ['rms'], {'voice':'rms'}, 'rms:loop=1', '/tmp/voice', ''):
+            with self.subTest(voice=bad):
+                self.m['flite_voice']=bad
+                with self.assertRaisesRegex(ValueError,'invalid_voice'):c.validate(self.m)
     def test_completed_job_not_rendered_twice_after_restart(self):
         def fake(m,p):p.mkdir();(p/'video.mp4').write_bytes(b'video')
         with patch.object(c,'render',side_effect=fake) as render:

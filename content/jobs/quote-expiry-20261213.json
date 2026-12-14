@@ -20,12 +20,12 @@
     {
       "heading": "2. Open",
       "text": "Still valid? Review permission and pending replies.",
-      "narration": "Review an open quote only if you have permission to contact the recipient, there is no unresolved reply, and the quote is still valid. Otherwise hold the reminder."
+      "narration": "Review an open quote only if you have permission to contact the recipient, there is no unresolved reply, and the quote is still valid. Otherwise, do not send a reminder."
     },
     {
       "heading": "3. Expired",
       "text": "Hold. Confirm updated price and availability first.",
-      "narration": "When expiry passes, hold the follow-up. Check price, availability and contact permission before preparing a new quote. Never silently extend old terms."
+      "narration": "When a quote expires, wait. Check price, availability and contact permission before preparing a new quote. Never silently extend old terms."
     },
     {
       "heading": "4. Booked",
@@ -35,7 +35,8 @@
     {
       "heading": "Test four fictional cases",
       "text": "Open: review. Expired: hold. Booked or opt-out: stop.",
-      "narration": "Test four fictional cases: open with permission, expired, booked, and opted out. Opt-outs stop marketing follow-ups, even for an open quote. Follow RMC AI Workshop for practical workflow lessons."
+      "narration": "Test four fictional cases: open with permission, expired, booked, and opted out. No permission means no marketing. Follow RMC AI Workshop for practical workflow lessons."
     }
-  ]
+  ],
+  "flite_voice": "rms"
 }
