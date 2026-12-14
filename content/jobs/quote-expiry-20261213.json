@@ -14,13 +14,13 @@
     },
     {
       "heading": "1. Record the expiry",
-      "text": "Example: quote Q-104, expires Friday at 5 PM.",
-      "narration": "Save the quote ID, expiry date and time zone, plus the current status. In this fictional example, Q one oh four expires Friday at five PM. Do not guess a missing expiry."
+      "text": "Q-104: Friday, 5 PM Pacific.",
+      "narration": "Save the quote ID, expiry date, time zone and status. In this fictional example, Q one oh four expires Friday at five PM Pacific. Do not guess a missing expiry."
     },
     {
       "heading": "2. Open",
       "text": "Still valid? Review permission and pending replies.",
-      "narration": "An open quote can enter a follow-up review only if the recipient has permission for that contact, there is no unresolved reply, and the quote is still valid."
+      "narration": "Review an open quote only if you have permission to contact the recipient, there is no unresolved reply, and the quote is still valid. Otherwise hold the reminder."
     },
     {
       "heading": "3. Expired",
@@ -33,9 +33,9 @@
       "narration": "When a customer books, stop quote reminders. Route the booking to service preparation. A booking is not proof of payment, so record payment separately."
     },
     {
-      "heading": "Test three fictional records",
-      "text": "Open: review. Expired: hold. Booked: stop.",
-      "narration": "Run these three fictional cases before enabling any automation. Add an opt-out case that stops all marketing follow-ups. Follow RMC AI Workshop for more practical workflow lessons."
+      "heading": "Test four fictional cases",
+      "text": "Open: review. Expired: hold. Booked or opt-out: stop.",
+      "narration": "Test four fictional cases: open with permission, expired, booked, and opted out. Opt-outs stop marketing follow-ups, even for an open quote. Follow RMC AI Workshop for practical workflow lessons."
     }
   ]
 }
