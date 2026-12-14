@@ -58,6 +58,23 @@ class PublicResearchTests(unittest.TestCase):
             row=db.execute("SELECT succeeded_at,next_due FROM public_research_sources WHERE source_id='upwork_research'").fetchone()
         self.assertEqual(row,(100000,133600))
 
+    def test_unavailable_source_is_not_fresh_or_routed_until_recovery(self):
+        research.run(self.path, fetcher=self.fetch, clock=lambda:100000)
+        def failed(url):
+            if 'upwork.com' in url:
+                raise HTTPError(url, 403, 'blocked', None, None)
+            return self.fetch(url)
+        research.run(self.path, fetcher=failed, clock=lambda:130000)
+        candidates = [{'id':'research_reports','name':'Research reports'}]
+        with research.connect(self.path) as db:
+            self.assertEqual(research.summary(db,clock=lambda:130001)['fresh_sources'],2)
+            self.assertEqual(research.review_queue(db,candidates,clock=lambda:130001)[0]['references'],[])
+            self.assertEqual(db.execute("SELECT succeeded_at FROM public_research_sources WHERE source_id='upwork_research'").fetchone()[0],100000)
+        research.run(self.path, fetcher=self.fetch, clock=lambda:134000)
+        with research.connect(self.path) as db:
+            self.assertEqual(research.summary(db,clock=lambda:134001)['fresh_sources'],3)
+            self.assertEqual(len(research.review_queue(db,candidates,clock=lambda:134001)[0]['references']),1)
+
     def test_safe_diagnostics_are_durable_and_recover(self):
         def rejected(url):
             if 'upwork.com' in url:
@@ -81,6 +98,25 @@ class PublicResearchTests(unittest.TestCase):
         with research.connect(self.path) as db:
             self.assertEqual(research.summary(db, clock=lambda: 110001)['unavailable_details'], [])
             self.assertEqual(db.execute('SELECT COUNT(*) FROM public_research_failures').fetchone()[0], 0)
+
+    def test_refused_redirect_reports_robots_or_source_without_target(self):
+        for phase in ('robots', 'source'):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder:
+                calls = []
+                def redirected(url):
+                    calls.append(url)
+                    if 'stripe.com' in url and (url.endswith('robots.txt') == (phase == 'robots')):
+                        raise ValueError('redirect_requires_review')
+                    return self.fetch(url)
+                path = str(Path(folder) / 'research.db')
+                result = research.run(path, fetcher=redirected, clock=lambda: 100000)
+                row = next(r for r in result['sources'] if r['source'] == 'stripe_pricing')
+                self.assertEqual(row['failure_code'], phase + '_redirect_requires_review')
+                self.assertEqual(sum('stripe.com' in u for u in calls), 1 if phase == 'robots' else 2)
+                with research.connect(path) as db:
+                    self.assertIn({'source': 'stripe_pricing', 'code': row['failure_code']},
+                                  research.summary(db, clock=lambda: 100001)['unavailable_details'])
+                self.assertEqual(research.run(path, fetcher=redirected, clock=lambda: 100001)['sources'], [])
 
     def test_failure_code_never_uses_untrusted_exception_text(self):
         self.assertEqual(research.classify_failure(ValueError('secret-from-source')), 'invalid_source')

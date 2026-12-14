@@ -275,12 +275,15 @@ def run(path, *, fetcher=fetch, clock=time.time):
                        (source_id, url, topic, stamp, old[2] if old else None,
                         stamp+3600, failures, 'in_progress', old[3] if old else None))
             db.commit()
+            phase = 'robots'
             try:
                 robots = RobotFileParser()
                 robots.parse(fetcher(urljoin(url, '/robots.txt')).decode('utf-8').splitlines())
                 if not robots.can_fetch(USER_AGENT, url):
                     raise ValueError('robots_disallowed')
+                phase = 'source'
                 body = fetcher(url)
+                phase = 'extract'
                 if len(body) > MAX_BYTES:
                     raise ValueError('source_too_large')
                 items = (frantic_references(body, fetcher, robots, stamp)
@@ -303,6 +306,13 @@ def run(path, *, fetcher=fetch, clock=time.time):
                 db.rollback()
                 # Raw responses and exceptions can contain untrusted text; emit only fixed codes.
                 safe_code = classify_failure(exc)
+                # Distinguish where a redirect was refused without recording its target.
+                if safe_code == 'redirect_requires_review':
+                    safe_code = {
+                        'robots': 'robots_redirect_requires_review',
+                        'source': 'source_redirect_requires_review',
+                        'extract': 'detail_redirect_requires_review',
+                    }[phase]
                 failures = min(failures+1, 6)
                 db.execute('UPDATE public_research_sources SET next_due=?,failures=?,status=? WHERE source_id=?',
                            (stamp+min(86400, 3600*2**(failures-1)), failures, 'unavailable', source_id))
@@ -330,7 +340,8 @@ def summary(db, clock=time.time):
     except sqlite3.OperationalError:
         failure_rows = []
     return {'sources_checked': len(rows), 'fresh_sources': sum(
-        row[2] is not None and 0 <= clock()-row[2] < 2*REFRESH_SECONDS for row in rows),
+        row[1] in ('changed', 'unchanged') and row[2] is not None
+        and 0 <= clock()-row[2] < 2*REFRESH_SECONDS for row in rows),
         'unavailable_sources': sum(row[1] == 'unavailable' for row in rows),
         'items': total, 'status': 'discovery_only',
         'unavailable_details': [{'source': source, 'code': code}
@@ -348,7 +359,8 @@ def review_queue(db, candidates, clock=time.time):
     try:
         rows = db.execute('''SELECT i.url,i.title,i.publisher_date,s.topic
             FROM public_research_items i JOIN public_research_sources s USING(source_id)
-            WHERE s.succeeded_at BETWEEN ? AND ? AND i.last_seen_at=s.succeeded_at
+            WHERE s.status IN ('changed','unchanged')
+              AND s.succeeded_at BETWEEN ? AND ? AND i.last_seen_at=s.succeeded_at
             ORDER BY i.discovered_at DESC,i.url LIMIT 150''',
             (now-2*REFRESH_SECONDS, now)).fetchall()
     except sqlite3.OperationalError:
