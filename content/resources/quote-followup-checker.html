@@ -25,7 +25,10 @@ function decide(x){
 }
 </script><script>
 const el=id=>document.getElementById(id),fields=['status','permission','reply','expires','at'];
-el('now').onclick=()=>{el('at').value=new Date().toISOString().replace(/\.\d{3}Z$/,'Z')};
+function showResult(code,reason){const a=document.createElement('strong'),b=document.createElement('p');a.textContent=code;b.textContent=reason;el('output').replaceChildren(a,b)}
+function invalidate(){showResult('Not evaluated','Conditions changed. Check the decision again before any follow-up.')}
+fields.forEach(k=>{el(k).oninput=invalidate;el(k).onchange=invalidate});
+el('now').onclick=()=>{el('at').value=new Date().toISOString().replace(/\.\d{3}Z$/,'Z');invalidate()};
 el('sample').onclick=()=>{const v={status:'open',permission:'yes',reply:'no',expires:'2026-12-18T17:00:00-08:00',at:'2026-12-14T09:00:00-08:00'};fields.forEach(k=>el(k).value=v[k]);el('check').click()};
-el('check').onclick=()=>{const r=decide(Object.fromEntries(fields.map(k=>[k,el(k).value])));const a=document.createElement('strong'),b=document.createElement('p');a.textContent=r.code;b.textContent=r.reason;el('output').replaceChildren(a,b)};
+el('check').onclick=()=>{const r=decide(Object.fromEntries(fields.map(k=>[k,el(k).value])));showResult(r.code,r.reason)};
 </script></html>
