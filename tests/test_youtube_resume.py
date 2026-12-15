@@ -190,4 +190,48 @@ class ResumeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_owned_channel(expected_channel='bad', response=good)
 
+    def test_authenticated_channel_transport(self):
+        import json
+        import http.client
+        from unittest.mock import patch
+        from youtube_resume import check_authenticated_channel
+        channel = 'UC' + 'a' * 22
+        token = 'fictional-test-token'
+        good = json.dumps({'items': [{'id': channel}]}).encode()
+        with patch('http.client.HTTPSConnection') as connect:
+            conn = connect.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = good
+            self.assertEqual(check_authenticated_channel(access_token=token, expected_channel=channel),
+                             'matched_expected_channel')
+            connect.assert_called_once_with('www.googleapis.com', timeout=10)
+            conn.request.assert_called_once_with('GET', '/youtube/v3/channels?part=id&mine=true',
+                headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json',
+                         'Accept-Encoding': 'identity'})
+            response.read.assert_called_once_with(65537)
+            conn.close.assert_called_once()
+            for status in (301, 302, 307, 308, 401, 403, 429, 500):
+                response.status = status
+                response.read.reset_mock()
+                self.assertEqual(check_authenticated_channel(access_token=token, expected_channel=channel),
+                                 'blocked_channel_verification')
+                response.read.assert_not_called()
+            response.status = 200
+            for body in (b'x' * 65537, b'not json', b'\xff', b'[]',
+                         b'{"items":[],"items": []}',
+                         json.dumps({'items': [{'id': 'UC' + 'b' * 22}]}).encode()):
+                response.read.return_value = body
+                self.assertEqual(check_authenticated_channel(access_token=token, expected_channel=channel),
+                                 'blocked_channel_verification')
+            conn.request.side_effect = http.client.HTTPException('fictional secret')
+            self.assertEqual(check_authenticated_channel(access_token=token, expected_channel=channel),
+                             'blocked_channel_verification')
+            connect.reset_mock()
+            for invalid in ('', None, 'bad\nheader', 'a'*4097):
+                self.assertEqual(check_authenticated_channel(access_token=invalid, expected_channel=channel),
+                                 'blocked_channel_verification')
+            connect.assert_not_called()
+
+
 if __name__ == '__main__': unittest.main()
