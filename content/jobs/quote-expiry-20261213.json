@@ -1,0 +1,42 @@
+{
+  "id": "quote-expiry-20261213",
+  "title": "Stop Chasing Expired Quotes: A Three-State Follow-Up Rule",
+  "format": "vertical",
+  "audience": "adults",
+  "original": true,
+  "rights": "Original educational script and slide text created for RMC AI Workshop/APEX. Local synthetic Flite narration and generated text graphics only; no third-party footage, music or photos.",
+  "description": "A practical quote-expiry workflow for small service businesses. Fictional examples; no customer data or automated messages. Separate open, expired and booked quotes, check contact permission, and confirm terms before reopening. Follow RMC AI Workshop for practical workflow tutorials.",
+  "scenes": [
+    {
+      "heading": "Is that quote still valid?",
+      "text": "A stale quote is not an open sales opportunity.",
+      "narration": "Before following up on an old quote, check whether the quoted price and availability are still valid. An expired offer should not trigger an automatic booking promise."
+    },
+    {
+      "heading": "1. Record the expiry",
+      "text": "Q-104: Friday, 5 PM Pacific.",
+      "narration": "Save the quote ID, expiry date, time zone and status. In this fictional example, Q one oh four expires Friday at five PM Pacific. Do not guess a missing expiry."
+    },
+    {
+      "heading": "2. Open",
+      "text": "Still valid? Review permission and pending replies.",
+      "narration": "Review an open quote only if you have permission to contact the recipient, there is no unresolved reply, and the quote is still valid. Otherwise, do not send a reminder."
+    },
+    {
+      "heading": "3. Expired",
+      "text": "Hold. Confirm updated price and availability first.",
+      "narration": "When a quote expires, wait. Check price, availability and contact permission before preparing a new quote. Never silently extend old terms."
+    },
+    {
+      "heading": "4. Booked",
+      "text": "Stop sales reminders; route to service preparation.",
+      "narration": "When a customer books, stop quote reminders. Route the booking to service preparation. A booking is not proof of payment, so record payment separately."
+    },
+    {
+      "heading": "Test four fictional cases",
+      "text": "Open: review. Expired: hold. Booked or opt-out: stop.",
+      "narration": "Test four fictional cases: open with permission, expired, booked, and opted out. No permission means no marketing. Follow RMC AI Workshop for practical workflow lessons."
+    }
+  ],
+  "flite_voice": "rms"
+}

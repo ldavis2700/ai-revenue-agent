@@ -275,6 +275,8 @@ jobs:
           assert report['sales'] == 1
           assert report['net_revenue'] == 100
           PY
+      - name: Test offline quote follow-up checker
+        run: node --test tests/quote-followup-checker.test.mjs
       - name: Test consented inbound validation
         run: node --test tests/revenue_inbound_validation.test.mjs
       - name: Test Stripe revenue event normalization
