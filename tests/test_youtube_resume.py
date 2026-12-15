@@ -81,8 +81,7 @@ class ResumeTests(unittest.TestCase):
                     dict(total=True),
                 ):
                     with self.subTest(changes=list(changes)):
-                        with self.assertRaisesRegex(ValueError, '^invalid upload binding$|^upload binding conflict
-):
+                        with self.assertRaisesRegex(ValueError, r'^(invalid upload binding|upload binding conflict)$'):
                             bind_upload_session(conn, **dict(args, **changes))
                 self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_bindings').fetchone()[0], 1)
             conn.close()
