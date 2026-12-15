@@ -281,4 +281,47 @@ class ResumeTests(unittest.TestCase):
             connect.assert_not_called()
 
 
+
+    def test_reconcile_recorded_upload_same_credential_and_exact_receipt(self):
+        import sqlite3
+        from unittest.mock import patch
+        from youtube_resume import reconcile_recorded_upload, bind_upload_session, record_upload_receipt
+        channel, token = 'UC' + 'a' * 22, 'fictional-test-token'
+        media, metadata, video = 'a' * 64, 'b' * 64, 'abcDEF_123-'
+        session = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        args = dict(access_token=token, expected_channel=channel,
+                    media_sha256=media, metadata_sha256=metadata)
+        conn = sqlite3.connect(':memory:')
+        with patch('youtube_resume.check_authenticated_channel') as owner, \
+                patch('youtube_resume.check_authenticated_video') as status:
+            self.assertEqual(reconcile_recorded_upload(conn, **args), 'reconcile')
+            owner.assert_not_called()
+            bind_upload_session(conn, expected_channel=channel, observed_channel=channel,
+                                media_sha256=media, metadata_sha256=metadata, total=100,
+                                session_url=session)
+            self.assertEqual(reconcile_recorded_upload(conn, **args), 'reconcile')
+            owner.assert_not_called()
+            record_upload_receipt(conn, channel=channel, media_sha256=media,
+                                  metadata_sha256=metadata, session_url=session,
+                                  video_id=video, observed_channel=channel)
+            self.assertEqual(reconcile_recorded_upload(conn, **dict(args, metadata_sha256='c'*64)), 'reconcile')
+            self.assertEqual(reconcile_recorded_upload(conn, **dict(args, media_sha256='d'*64)), 'reconcile')
+            owner.assert_not_called()
+            owner.return_value = 'blocked_channel_verification'
+            self.assertEqual(reconcile_recorded_upload(conn, **args), 'blocked_channel_verification')
+            status.assert_not_called()
+            owner.assert_called_once_with(access_token=token, expected_channel=channel)
+            owner.return_value = 'matched_expected_channel'
+            for result in ('wait_processing', 'processed_nonpublic', 'provider_reports_public', 'reconcile'):
+                status.return_value = result
+                self.assertEqual(reconcile_recorded_upload(conn, **args), result)
+                status.assert_called_with(access_token=token, expected_id=video, expected_channel=channel)
+            self.assertEqual(status.call_count, 4)
+            before = conn.total_changes
+            with self.assertRaises(ValueError):
+                reconcile_recorded_upload(conn, **dict(args, media_sha256='bad'))
+            self.assertEqual(conn.total_changes, before)
+            conn.close()
+
+
 if __name__ == '__main__': unittest.main()
