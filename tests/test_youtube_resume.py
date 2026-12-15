@@ -51,8 +51,7 @@ class ResumeTests(unittest.TestCase):
             None,
         ):
             with self.subTest(case=type(bad).__name__):
-                with self.assertRaisesRegex(ValueError, '^invalid upload session endpoint unittest.main()
-):
+                with self.assertRaisesRegex(ValueError, '^invalid upload session endpoint$'):
                     validate_session_url(bad)
 
 if __name__ == '__main__': unittest.main()
