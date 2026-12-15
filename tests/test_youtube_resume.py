@@ -144,6 +144,16 @@ class ResumeTests(unittest.TestCase):
                          'status': {'uploadStatus': upload, 'privacyStatus': privacy},
                          'processingDetails': {'processingStatus': phase}}, **changes)
         self.assertEqual(check([item()]), 'provider_reports_public')
+        good = {'items': [item()], 'pageInfo': {'totalResults': 1}}
+        self.assertEqual(verify_video_resource(expected_id=vid, expected_channel=channel,
+                                               response=good), 'provider_reports_public')
+        for bad in (dict(good, error={}), dict(good, nextPageToken='other'),
+                    dict(good, prevPageToken='other'), dict(good, pageInfo=[]),
+                    dict(good, pageInfo={'totalResults': 0}),
+                    dict(good, pageInfo={'totalResults': 2}),
+                    dict(good, pageInfo={'totalResults': True})):
+            self.assertEqual(verify_video_resource(expected_id=vid, expected_channel=channel,
+                                                   response=bad), 'reconcile')
         for privacy in ('private', 'unlisted'):
             self.assertEqual(check([item(privacy=privacy)]), 'processed_nonpublic')
         self.assertEqual(check([item(upload='uploaded', phase='processing')]), 'wait_processing')
