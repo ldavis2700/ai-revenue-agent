@@ -537,4 +537,59 @@ class ResumeTests(unittest.TestCase):
             a.close()
             b.close()
 
+
+    def test_reserved_status_probe_exclusion_and_budget(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import bind_upload_session, execute_reserved_status_probe
+        channel = 'UC' + 'a'*22
+        binding = dict(expected_channel=channel, media_sha256='a'*64,
+                       metadata_sha256='b'*64, total=123,
+                       session_url='https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional')
+        args = dict(binding, project_id='project-a', general_units=2, upload_units=1,
+                    general_limit=2, upload_limit=1, access_token='fictional-token')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'probe.sqlite'
+            a = sqlite3.connect(path)
+            b = sqlite3.connect(path)
+            bind_upload_session(a, observed_channel=channel, **binding)
+            a.commit()
+            def provider(**unused):
+                return UploadDecision('resume', 24)
+            def nested(*unused, **kwargs):
+                self.assertEqual(execute_reserved_status_probe(b, attempt_id='second', **args),
+                                 UploadDecision('reconcile'))
+                return provider()
+            with patch('youtube_resume._pacific_quota_day', return_value='2026-12-15'), \
+                    patch('youtube_resume.execute_status_probe', side_effect=nested) as transport:
+                self.assertEqual(execute_reserved_status_probe(a, attempt_id='first', **args),
+                                 UploadDecision('resume', 24))
+                self.assertEqual(execute_reserved_status_probe(a, attempt_id='first', **args),
+                                 UploadDecision('reconcile'))
+                self.assertEqual(execute_reserved_status_probe(a, attempt_id='third', **args),
+                                 UploadDecision('reconcile'))
+                self.assertEqual(transport.call_count, 1)
+                self.assertEqual(a.execute('SELECT count(*) FROM youtube_probe_claims').fetchone()[0], 0)
+                self.assertEqual(a.execute('SELECT count(*) FROM youtube_quota_attempts').fetchone()[0], 1)
+                # Simulate a committed claim left by an interrupted process.
+                a.execute('INSERT INTO youtube_probe_claims VALUES (?,?,?)',
+                          (channel, binding['media_sha256'], 'crashed'))
+                a.commit()
+                self.assertEqual(execute_reserved_status_probe(b, attempt_id='fourth', **args),
+                                 UploadDecision('reconcile'))
+                self.assertEqual(transport.call_count, 1)
+                self.assertEqual(a.execute('SELECT attempt_id FROM youtube_probe_claims').fetchone()[0], 'crashed')
+            a.close()
+            b.close()
+        db = sqlite3.connect(':memory:')
+        bind_upload_session(db, observed_channel=channel, **binding)
+        db.commit()
+        with patch('youtube_resume.execute_status_probe') as transport:
+            self.assertEqual(execute_reserved_status_probe(db, attempt_id='memory', **args),
+                             UploadDecision('reconcile'))
+            transport.assert_not_called()
+        db.close()
+
 if __name__ == '__main__': unittest.main()
