@@ -1,4 +1,4 @@
-"""Offline YouTube resumable upload response interpretation; no network or credentials."""
+"""YouTube upload reconciliation and bounded authenticated read-only checks."""
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -243,21 +243,14 @@ def verify_owned_channel(*, expected_channel: str, response: dict) -> str:
     return 'matched_expected_channel'
 
 
-def check_authenticated_channel(*, access_token: str, expected_channel: str) -> str:
-    """Read the owned channel using the exact caller-supplied upload credential.
-
-    Fixed HTTPS destination, no redirects, bounded response, no token logging.
-    A match is channel evidence only: it is not upload-scope, quota, consent,
-    credential persistence, or publication evidence. No upload is performed.
-    """
+def _read_youtube_resource(*, access_token: str, path: str):
+    """Bounded fixed-host read for internal, validated resource paths."""
     import http.client
     import json
-    if (not isinstance(expected_channel, str)
-            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
-        raise ValueError('invalid expected channel')
     if (not isinstance(access_token, str)
             or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}', access_token)):
-        return 'blocked_channel_verification'
+        return None
+
     def unique_keys(pairs):
         result = {}
         for key, value in pairs:
@@ -265,26 +258,60 @@ def check_authenticated_channel(*, access_token: str, expected_channel: str) -> 
                 raise ValueError('ambiguous JSON')
             result[key] = value
         return result
+
+    def reject_constant(value):
+        raise ValueError('invalid JSON constant')
+
     connection = None
     try:
         connection = http.client.HTTPSConnection('www.googleapis.com', timeout=10)
-        connection.request('GET', '/youtube/v3/channels?part=id&mine=true',
+        connection.request('GET', path,
                            headers={'Authorization': 'Bearer ' + access_token,
                                     'Accept': 'application/json',
                                     'Accept-Encoding': 'identity'})
         response = connection.getresponse()
         if response.status != 200:
-            return 'blocked_channel_verification'
+            return None
         body = response.read(65537)
         if len(body) > 65536:
-            return 'blocked_channel_verification'
-        payload = json.loads(body.decode('utf-8'), object_pairs_hook=unique_keys)
-        return verify_owned_channel(expected_channel=expected_channel, response=payload)
+            return None
+        return json.loads(body.decode('utf-8'), object_pairs_hook=unique_keys,
+                          parse_constant=reject_constant)
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
-        return 'blocked_channel_verification'
+        return None
     finally:
         if connection is not None:
             try:
                 connection.close()
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 pass
+
+
+def check_authenticated_channel(*, access_token: str, expected_channel: str) -> str:
+    """Check channel ownership with the caller's exact credential; no upload."""
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
+        raise ValueError('invalid expected channel')
+    payload = _read_youtube_resource(
+        access_token=access_token, path='/youtube/v3/channels?part=id&mine=true')
+    return verify_owned_channel(expected_channel=expected_channel, response=payload)
+
+
+def check_authenticated_video(*, access_token: str, expected_id: str,
+                              expected_channel: str) -> str:
+    """Read the exact video's owner-only processing, channel and privacy status.
+
+    This is read-only reconciliation evidence, not an upload, publication
+    receipt, proof of public playback, or permission to retry a failed send.
+    The caller must verify credential provenance and channel ownership.
+    """
+    if (not isinstance(expected_id, str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{11}', expected_id)
+            or not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
+        raise ValueError('invalid video verification identity')
+    payload = _read_youtube_resource(
+        access_token=access_token,
+        path='/youtube/v3/videos?part=snippet%2Cstatus%2CprocessingDetails&id=' + expected_id)
+    return verify_video_resource(expected_id=expected_id,
+                                 expected_channel=expected_channel, response=payload)
