@@ -304,6 +304,10 @@ class ResumeTests(unittest.TestCase):
             record_upload_receipt(conn, channel=channel, media_sha256=media,
                                   metadata_sha256=metadata, session_url=session,
                                   video_id=video, observed_channel=channel)
+            self.assertEqual(reconcile_recorded_upload(conn, **args), 'reconcile')
+            owner.assert_not_called()
+            status.assert_not_called()
+            conn.commit()
             self.assertEqual(reconcile_recorded_upload(conn, **dict(args, metadata_sha256='c'*64)), 'reconcile')
             self.assertEqual(reconcile_recorded_upload(conn, **dict(args, media_sha256='d'*64)), 'reconcile')
             owner.assert_not_called()
@@ -317,6 +321,16 @@ class ResumeTests(unittest.TestCase):
                 self.assertEqual(reconcile_recorded_upload(conn, **args), result)
                 status.assert_called_with(access_token=token, expected_id=video, expected_channel=channel)
             self.assertEqual(status.call_count, 4)
+            # A receipt may change while the external ownership check runs.
+            status.reset_mock()
+            def changed_receipt(**kwargs):
+                conn.execute("UPDATE youtube_upload_receipts SET video_id=?",
+                             ('abcDEF_124-',))
+                conn.commit()
+                return 'matched_expected_channel'
+            owner.side_effect = changed_receipt
+            self.assertEqual(reconcile_recorded_upload(conn, **args), 'reconcile')
+            status.assert_not_called()
             before = conn.total_changes
             with self.assertRaises(ValueError):
                 reconcile_recorded_upload(conn, **dict(args, media_sha256='bad'))
