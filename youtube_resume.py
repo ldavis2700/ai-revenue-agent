@@ -492,3 +492,75 @@ def _send_status_probe(access_token, total, request):
                 connection.close()
             except (OSError, http.client.HTTPException):
                 pass
+
+
+def _pacific_quota_day():
+    """Provider quota resets at midnight Pacific, including DST transitions."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    return datetime.now(timezone.utc).astimezone(ZoneInfo('America/Los_Angeles')).date().isoformat()
+
+
+def reserve_reconciliation_quota(conn, *, project_id: str, attempt_id: str,
+                                 general_units: int, upload_units: int,
+                                 general_limit: int, upload_limit: int) -> bool:
+    """Atomically burn local quota for one prospective provider IO attempt.
+
+    Caller must independently establish the actual OAuth quota project, current
+    remaining allowance, method-specific charges (including status probes),
+    and a dedicated shared durable DB covering every caller of that project.
+    Limits are conservative local ceilings, not provider-reported balance.
+    No defaults; no refunds after errors/uncertain requests. A duplicate
+    attempt never authorizes another request, even across a day boundary.
+    Requires exclusive execution separately; does not authorize any network IO.
+    """
+    import sqlite3
+    if (not isinstance(project_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', project_id)
+            or not isinstance(attempt_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', attempt_id)
+            or any(type(v) is not int or not 0 <= v <= 10**9 for v in
+                   (general_units, upload_units, general_limit, upload_limit))
+            or general_units + upload_units == 0):
+        raise ValueError('invalid quota reservation')
+    if conn.in_transaction:
+        return False
+    day = _pacific_quota_day()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("""CREATE TABLE IF NOT EXISTS youtube_quota_attempts (
+            project_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
+            quota_day TEXT NOT NULL, general_units INTEGER NOT NULL,
+            upload_units INTEGER NOT NULL, PRIMARY KEY(project_id,attempt_id),
+            CHECK(general_units >= 0 AND upload_units >= 0)
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS youtube_quota_ceilings (
+            project_id TEXT NOT NULL, quota_day TEXT NOT NULL,
+            general_limit INTEGER NOT NULL, upload_limit INTEGER NOT NULL,
+            PRIMARY KEY(project_id,quota_day)
+        )""")
+        # A configuration edit cannot raise a previously established day's cap.
+        conn.execute("""INSERT INTO youtube_quota_ceilings VALUES (?,?,?,?)
+            ON CONFLICT(project_id,quota_day) DO UPDATE SET
+              general_limit=min(general_limit,excluded.general_limit),
+              upload_limit=min(upload_limit,excluded.upload_limit)""",
+            (project_id,day,general_limit,upload_limit))
+        limits = conn.execute("""SELECT general_limit,upload_limit
+            FROM youtube_quota_ceilings WHERE project_id=? AND quota_day=?""",
+            (project_id,day)).fetchone()
+        used = conn.execute("""SELECT coalesce(sum(general_units),0),
+            coalesce(sum(upload_units),0) FROM youtube_quota_attempts
+            WHERE project_id=? AND quota_day=?""", (project_id,day)).fetchone()
+        duplicate = conn.execute("""SELECT 1 FROM youtube_quota_attempts
+            WHERE project_id=? AND attempt_id=?""", (project_id,attempt_id)).fetchone()
+        if (duplicate or used[0]+general_units > limits[0]
+                or used[1]+upload_units > limits[1] or _pacific_quota_day() != day):
+            conn.commit()
+            return False
+        conn.execute('INSERT INTO youtube_quota_attempts VALUES (?,?,?,?,?)',
+                     (project_id,attempt_id,day,general_units,upload_units))
+        conn.commit()
+        # If midnight passed during commit, do not allow IO on the old day.
+        return _pacific_quota_day() == day
+    except sqlite3.Error:
+        if conn.in_transaction:
+            conn.rollback()
+        return False
