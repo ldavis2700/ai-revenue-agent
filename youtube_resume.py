@@ -40,3 +40,34 @@ def interpret_status(status: int, total: int, range_header: Optional[str] = None
     if status in (401, 403):
         return UploadDecision('blocked_authorization_or_quota')
     return UploadDecision('reconcile')
+
+def validate_session_url(url: str) -> str:
+    """Allow only the documented Google YouTube upload endpoint.
+
+    Treat the session URI as secret: never include it in errors or logs.
+    This is offline validation only. Transport must disable redirects and
+    independently verify OAuth channel ownership before attaching credentials.
+    """
+    from urllib.parse import urlsplit, parse_qsl
+    if (not isinstance(url, str) or not 1 <= len(url) <= 8192
+            or any(ord(c) <= 32 or ord(c) >= 127 for c in url)
+            or '\\' in url or '#' in url):
+        raise ValueError('invalid upload session endpoint')
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme != 'https' or parts.netloc != 'www.googleapis.com'
+                or parts.path != '/upload/youtube/v3/videos'
+                or parts.fragment):
+            raise ValueError
+        pairs = parse_qsl(parts.query, keep_blank_values=True,
+                          strict_parsing=True, max_num_fields=16,
+                          encoding='utf-8', errors='strict')
+        query = dict(pairs)
+        if (len(query) != len(pairs)
+                or query.get('uploadType') != 'resumable'
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,2048}',
+                                    query.get('upload_id', ''))):
+            raise ValueError
+    except (ValueError, UnicodeError):
+        raise ValueError('invalid upload session endpoint') from None
+    return url
