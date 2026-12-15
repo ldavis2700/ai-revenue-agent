@@ -71,3 +71,45 @@ def validate_session_url(url: str) -> str:
     except (ValueError, UnicodeError):
         raise ValueError('invalid upload session endpoint') from None
     return url
+
+
+def bind_upload_session(conn, *, expected_channel: str, observed_channel: str,
+                        media_sha256: str, metadata_sha256: str, total: int,
+                        session_url: str) -> None:
+    """Record an immutable, hash-only binding in an existing private SQLite DB.
+
+    The caller must obtain observed_channel from an authenticated provider
+    response and compute both hashes from actual reviewed bytes. This helper
+    neither authenticates the channel nor stores the secret session URL.
+    Commit this transaction before network IO. Never auto-replace a binding,
+    even for an expired session: reconcile with the provider first.
+    """
+    import hashlib
+    import sqlite3
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)
+            or observed_channel != expected_channel
+            or not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)
+            or type(total) is not int or not 0 < total <= 2**63 - 1):
+        raise ValueError('invalid upload binding')
+    digest = hashlib.sha256(validate_session_url(session_url).encode('ascii')).hexdigest()
+    conn.execute("""CREATE TABLE IF NOT EXISTS youtube_upload_bindings (
+        channel TEXT NOT NULL, media_sha256 TEXT NOT NULL,
+        metadata_sha256 TEXT NOT NULL, total INTEGER NOT NULL,
+        session_sha256 TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (channel, media_sha256)
+    )""")
+    try:
+        conn.execute("""INSERT INTO youtube_upload_bindings VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(channel, media_sha256) DO NOTHING""",
+            (expected_channel, media_sha256, metadata_sha256, total, digest))
+    except sqlite3.IntegrityError:
+        raise ValueError('upload binding conflict') from None
+    row = conn.execute("""SELECT metadata_sha256, total, session_sha256
+        FROM youtube_upload_bindings WHERE channel=? AND media_sha256=?""",
+        (expected_channel, media_sha256)).fetchone()
+    if row is None or tuple(row) != (metadata_sha256, total, digest):
+        raise ValueError('upload binding conflict')
