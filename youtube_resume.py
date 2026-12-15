@@ -207,3 +207,31 @@ def verify_video_resource(*, expected_id: str, expected_channel: str,
     if phase != 'succeeded' or upload != 'processed':
         return 'reconcile'
     return 'provider_reports_public' if privacy == 'public' else 'processed_nonpublic'
+
+
+def verify_owned_channel(*, expected_channel: str, response: dict) -> str:
+    """Validate a channels.list(mine=true, part=id) response before uploads.
+
+    The caller must authenticate the actual upload credential, use the same
+    credential for this request, disable redirects, and verify quota separately.
+    This helper is not proof of OAuth provenance or upload permission.
+    Ambiguous, paginated, or mismatched results fail closed.
+    """
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
+        raise ValueError('invalid expected channel')
+    if (not isinstance(response, dict) or 'error' in response
+            or response.get('nextPageToken') or response.get('prevPageToken')):
+        return 'blocked_channel_verification'
+    items = response.get('items')
+    if not isinstance(items, list) or len(items) != 1:
+        return 'blocked_channel_verification'
+    item = items[0]
+    if (not isinstance(item, dict) or item.get('id') != expected_channel):
+        return 'blocked_channel_verification'
+    page = response.get('pageInfo')
+    if page is not None and (not isinstance(page, dict)
+            or type(page.get('totalResults')) is not int
+            or page['totalResults'] != 1):
+        return 'blocked_channel_verification'
+    return 'matched_expected_channel'
