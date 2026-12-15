@@ -324,4 +324,39 @@ class ResumeTests(unittest.TestCase):
             conn.close()
 
 
+
+
+    def test_status_probe_requires_committed_matching_binding_and_no_receipt(self):
+        import sqlite3
+        from youtube_resume import (prepare_status_probe, bind_upload_session,
+                                    record_upload_receipt)
+        ch = 'UC' + 'a'*22
+        session = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        args = dict(expected_channel=ch, media_sha256='a'*64,
+                    metadata_sha256='b'*64, total=123, session_url=session)
+        conn = sqlite3.connect(':memory:')
+        self.assertIsNone(prepare_status_probe(conn, **args))
+        bind_upload_session(conn, observed_channel=ch, **args)
+        self.assertIsNone(prepare_status_probe(conn, **args))
+        conn.commit()
+        before = conn.total_changes
+        self.assertEqual(prepare_status_probe(conn, **args),
+                         ('PUT', '/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional',
+                          {'Content-Length': '0', 'Content-Range': 'bytes */123'}, b''))
+        for change in (dict(total=124), dict(media_sha256='c'*64),
+                       dict(metadata_sha256='c'*64), dict(session_url=session+'2'),
+                       dict(expected_channel='UC'+'b'*22)):
+            self.assertIsNone(prepare_status_probe(conn, **dict(args, **change)))
+        with self.assertRaises(ValueError):
+            prepare_status_probe(conn, **dict(args, session_url='https://example.com/'))
+        self.assertEqual(conn.total_changes, before)
+        record_upload_receipt(conn, channel=ch, observed_channel=ch,
+                              media_sha256=args['media_sha256'],
+                              metadata_sha256=args['metadata_sha256'],
+                              session_url=session, video_id='abcDEF_123-')
+        conn.commit()
+        self.assertIsNone(prepare_status_probe(conn, **args))
+        conn.close()
+
+
 if __name__ == '__main__': unittest.main()
