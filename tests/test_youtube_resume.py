@@ -476,4 +476,65 @@ class ResumeTests(unittest.TestCase):
         db.close()
 
 
+
+    def test_quota_reservation_persists_and_never_replays(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import reserve_reconciliation_quota
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'quota.sqlite'
+            db = sqlite3.connect(path)
+            def reserve(attempt, general=1, upload=1, glimit=3, ulimit=2, project='project-a'):
+                return reserve_reconciliation_quota(db, project_id=project, attempt_id=attempt,
+                    general_units=general, upload_units=upload, general_limit=glimit, upload_limit=ulimit)
+            with patch('youtube_resume._pacific_quota_day', return_value='2026-12-15'):
+                self.assertTrue(reserve('attempt1'))
+                self.assertFalse(reserve('attempt1'))
+                self.assertTrue(reserve('attempt2'))
+                self.assertFalse(reserve('attempt3', glimit=100, ulimit=100))
+                self.assertTrue(reserve('read3', upload=0))
+                self.assertFalse(reserve('read4', upload=0))
+                self.assertTrue(reserve('attempt1', project='project-b'))
+                db.close()
+                db = sqlite3.connect(path)
+                self.assertFalse(reserve('attempt4', glimit=100, ulimit=100))
+            with patch('youtube_resume._pacific_quota_day', return_value='2026-12-16'):
+                self.assertFalse(reserve('attempt1'))
+                self.assertTrue(reserve('next-day'))
+                self.assertFalse(reserve('lower-cap', glimit=0))
+                self.assertFalse(reserve('raised-cap', glimit=100))
+                db.execute('BEGIN')
+                self.assertFalse(reserve('uncommitted'))
+                self.assertTrue(db.in_transaction)
+                db.rollback()
+                for bad in (True, -1, 1.5):
+                    with self.assertRaises(ValueError): reserve('bad', general=bad)
+            db.close()
+
+    def test_quota_midnight_and_competing_connection_fail_closed(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import reserve_reconciliation_quota
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'quota.sqlite'
+            a = sqlite3.connect(path)
+            b = sqlite3.connect(path, timeout=0)
+            args = dict(project_id='project-a', general_units=1, upload_units=1,
+                        general_limit=1, upload_limit=1)
+            with patch('youtube_resume._pacific_quota_day', side_effect=['2026-12-15','2026-12-15','2026-12-16']):
+                self.assertFalse(reserve_reconciliation_quota(a, attempt_id='midnight', **args))
+            with patch('youtube_resume._pacific_quota_day', return_value='2026-12-16'):
+                a.execute('BEGIN IMMEDIATE')
+                self.assertFalse(reserve_reconciliation_quota(b, attempt_id='locked', **args))
+                a.rollback()
+                self.assertTrue(reserve_reconciliation_quota(b, attempt_id='new', **args))
+                self.assertFalse(reserve_reconciliation_quota(a, attempt_id='another', **args))
+                self.assertFalse(reserve_reconciliation_quota(a, attempt_id='midnight', **args))
+            a.close()
+            b.close()
+
 if __name__ == '__main__': unittest.main()
