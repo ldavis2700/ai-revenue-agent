@@ -113,3 +113,51 @@ def bind_upload_session(conn, *, expected_channel: str, observed_channel: str,
         (expected_channel, media_sha256)).fetchone()
     if row is None or tuple(row) != (metadata_sha256, total, digest):
         raise ValueError('upload binding conflict')
+
+
+def record_upload_receipt(conn, *, channel: str, media_sha256: str,
+                          metadata_sha256: str, session_url: str,
+                          video_id: str, observed_channel: str) -> None:
+    """Persist a provider upload ID against an existing immutable binding.
+
+    Caller supplies independently authenticated video resource and channel.
+    A receipt is not publication, processing success, or monetization.
+    Commit before further external action; never overwrite a conflicting ID.
+    """
+    import hashlib
+    import sqlite3
+    if (not isinstance(channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', channel)
+            or observed_channel != channel
+            or not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)
+            or not isinstance(video_id, str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id)):
+        raise ValueError('invalid upload receipt')
+    digest = hashlib.sha256(validate_session_url(session_url).encode('ascii')).hexdigest()
+    try:
+        row = conn.execute("""SELECT metadata_sha256, session_sha256
+            FROM youtube_upload_bindings WHERE channel=? AND media_sha256=?""",
+            (channel, media_sha256)).fetchone()
+    except sqlite3.OperationalError:
+        raise ValueError('upload receipt binding unavailable') from None
+    if row is None or tuple(row) != (metadata_sha256, digest):
+        raise ValueError('upload receipt binding mismatch')
+    conn.execute("""CREATE TABLE IF NOT EXISTS youtube_upload_receipts (
+        channel TEXT NOT NULL, media_sha256 TEXT NOT NULL,
+        video_id TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (channel, media_sha256)
+    )""")
+    try:
+        conn.execute("""INSERT INTO youtube_upload_receipts VALUES (?, ?, ?)
+            ON CONFLICT(channel, media_sha256) DO NOTHING""",
+            (channel, media_sha256, video_id))
+    except sqlite3.IntegrityError:
+        raise ValueError('upload receipt conflict') from None
+    saved = conn.execute("""SELECT video_id FROM youtube_upload_receipts
+        WHERE channel=? AND media_sha256=?""",
+        (channel, media_sha256)).fetchone()
+    if saved is None or tuple(saved) != (video_id,):
+        raise ValueError('upload receipt conflict')
