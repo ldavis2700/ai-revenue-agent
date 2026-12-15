@@ -354,3 +354,47 @@ def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
     return check_authenticated_video(access_token=access_token,
                                      expected_id=rows[0][1],
                                      expected_channel=expected_channel)
+
+
+def prepare_status_probe(conn, *, expected_channel: str, media_sha256: str,
+                         metadata_sha256: str, total: int, session_url: str):
+    """Return a zero-byte status-probe request only for a committed binding.
+
+    The result contains a secret path; do not log or persist it. This helper
+    does not send a request or authorize a retry. The transport must verify
+    the same owner OAuth credential, quota, and TLS host before using it.
+    If a receipt already exists, reconcile that exact video instead.
+    """
+    import hashlib
+    import sqlite3
+    from urllib.parse import urlsplit
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)
+            or not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)
+            or type(total) is not int or not 0 < total <= 2**63 - 1):
+        raise ValueError('invalid status probe binding')
+    url = validate_session_url(session_url)
+    digest = hashlib.sha256(url.encode('ascii')).hexdigest()
+    if conn.in_transaction:
+        return None
+    try:
+        bindings = conn.execute("""SELECT metadata_sha256,total,session_sha256
+            FROM youtube_upload_bindings WHERE channel=? AND media_sha256=?
+            LIMIT 2""", (expected_channel, media_sha256)).fetchall()
+        if len(bindings) != 1 or tuple(bindings[0]) != (metadata_sha256, total, digest):
+            return None
+        # An absent receipts table is expected before the first receipt.
+        tables = conn.execute("""SELECT name FROM sqlite_master
+            WHERE type='table' AND name='youtube_upload_receipts'""").fetchall()
+        if tables and conn.execute("""SELECT 1 FROM youtube_upload_receipts
+            WHERE channel=? AND media_sha256=? LIMIT 1""",
+            (expected_channel, media_sha256)).fetchone():
+            return None
+    except sqlite3.Error:
+        return None
+    parts = urlsplit(url)
+    return ('PUT', parts.path + '?' + parts.query,
+            {'Content-Length': '0', 'Content-Range': 'bytes */' + str(total)}, b'')
