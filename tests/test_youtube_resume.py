@@ -234,4 +234,51 @@ class ResumeTests(unittest.TestCase):
             connect.assert_not_called()
 
 
+    def test_authenticated_video_transport(self):
+        import json
+        from unittest.mock import patch
+        from youtube_resume import check_authenticated_video
+        channel = 'UC' + 'a' * 22
+        vid = 'abcDEF_123-'
+        token = 'fictional-test-token'
+        args = dict(access_token=token, expected_channel=channel, expected_id=vid)
+        item = {'id': vid, 'snippet': {'channelId': channel},
+                'status': {'uploadStatus': 'processed', 'privacyStatus': 'public'},
+                'processingDetails': {'processingStatus': 'succeeded'}}
+        good = json.dumps({'items': [item]}).encode()
+        with patch('http.client.HTTPSConnection') as connect:
+            conn = connect.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = good
+            self.assertEqual(check_authenticated_video(**args), 'provider_reports_public')
+            connect.assert_called_once_with('www.googleapis.com', timeout=10)
+            conn.request.assert_called_once_with('GET',
+                '/youtube/v3/videos?part=snippet%2Cstatus%2CprocessingDetails&id=' + vid,
+                headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json',
+                         'Accept-Encoding': 'identity'})
+            conn.close.assert_called_once()
+            for status in (302, 401, 403, 404, 429, 500):
+                response.status = status
+                response.read.reset_mock()
+                self.assertEqual(check_authenticated_video(**args), 'reconcile')
+                response.read.assert_not_called()
+            response.status = 200
+            for body in (b'x' * 65537, b'not json', b'{"items":[],"items":[]}',
+                         good[:-1] + b',"extra":NaN}',
+                         json.dumps({'items': [dict(item, id='abcDEF_124-')]}).encode(),
+                         json.dumps({'items': [dict(item, snippet={'channelId': 'UC' + 'b' * 22})]}).encode()):
+                response.read.return_value = body
+                self.assertEqual(check_authenticated_video(**args), 'reconcile')
+            response.read.return_value = json.dumps({'items': [
+                dict(item, status={'uploadStatus': 'uploaded', 'privacyStatus': 'private'},
+                     processingDetails={'processingStatus': 'processing'})]}).encode()
+            self.assertEqual(check_authenticated_video(**args), 'wait_processing')
+            connect.reset_mock()
+            self.assertEqual(check_authenticated_video(**dict(args, access_token='bad\nheader')), 'reconcile')
+            with self.assertRaises(ValueError):
+                check_authenticated_video(**dict(args, expected_id='a&part=bad'))
+            connect.assert_not_called()
+
+
 if __name__ == '__main__': unittest.main()
