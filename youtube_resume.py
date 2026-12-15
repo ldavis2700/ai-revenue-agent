@@ -564,3 +564,71 @@ def reserve_reconciliation_quota(conn, *, project_id: str, attempt_id: str,
         if conn.in_transaction:
             conn.rollback()
         return False
+
+
+def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
+                                  general_units: int, upload_units: int,
+                                  general_limit: int, upload_limit: int,
+                                  access_token: str, expected_channel: str,
+                                  media_sha256: str, metadata_sha256: str,
+                                  total: int, session_url: str) -> UploadDecision:
+    """Optional guarded status-only path; no upload or publication.
+
+    All cooperating workers must use the same private durable database and
+    this guard for a given binding. Project, credential provenance and costs
+    for BOTH provider calls must be verified independently by the operator.
+    A crashed process leaves its claim in place for manual reconciliation;
+    there is deliberately no time-based takeover or automatic replay.
+    """
+    import sqlite3
+    args = dict(expected_channel=expected_channel, media_sha256=media_sha256,
+                metadata_sha256=metadata_sha256, total=total, session_url=session_url)
+    if prepare_status_probe(conn, **args) is None:
+        return UploadDecision('reconcile')
+    if (not isinstance(attempt_id, str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', attempt_id)):
+        raise ValueError('invalid attempt identity')
+    if not any(row[1] == 'main' and row[2] for row in
+               conn.execute('PRAGMA database_list')):
+        return UploadDecision('reconcile')
+    key = (expected_channel, media_sha256)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("""CREATE TABLE IF NOT EXISTS youtube_probe_claims (
+            channel TEXT NOT NULL, media_sha256 TEXT NOT NULL,
+            attempt_id TEXT NOT NULL, PRIMARY KEY(channel, media_sha256)
+        )""")
+        inserted = conn.execute("""INSERT INTO youtube_probe_claims VALUES (?,?,?)
+            ON CONFLICT(channel,media_sha256) DO NOTHING""",
+            (*key, attempt_id)).rowcount
+        conn.commit()
+    except sqlite3.Error:
+        if conn.in_transaction:
+            conn.rollback()
+        return UploadDecision('reconcile')
+    if inserted != 1:
+        return UploadDecision('reconcile')
+    result = UploadDecision('reconcile')
+    released = False
+    try:
+        day = _pacific_quota_day()
+        if (reserve_reconciliation_quota(conn, project_id=project_id,
+                attempt_id=attempt_id, general_units=general_units,
+                upload_units=upload_units, general_limit=general_limit,
+                upload_limit=upload_limit)
+                and _pacific_quota_day() == day):
+            result = execute_status_probe(conn, access_token=access_token, **args)
+    finally:
+        # Never clear a different worker's claim; never refund quota.
+        try:
+            if not conn.in_transaction:
+                conn.execute('BEGIN IMMEDIATE')
+                released = conn.execute("""DELETE FROM youtube_probe_claims
+                    WHERE channel=? AND media_sha256=? AND attempt_id=?""",
+                    (*key, attempt_id)).rowcount == 1
+                conn.commit()
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.rollback()
+            released = False
+    return result if released else UploadDecision('reconcile')
