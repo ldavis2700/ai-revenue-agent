@@ -398,3 +398,76 @@ def prepare_status_probe(conn, *, expected_channel: str, media_sha256: str,
     parts = urlsplit(url)
     return ('PUT', parts.path + '?' + parts.query,
             {'Content-Length': '0', 'Content-Range': 'bytes */' + str(total)}, b'')
+
+
+def execute_status_probe(conn, *, access_token: str, expected_channel: str,
+                         media_sha256: str, metadata_sha256: str, total: int,
+                         session_url: str) -> UploadDecision:
+    """Probe an existing committed session without sending video bytes.
+
+    Caller must have authorized OAuth, securely retrieved the secret session
+    URI, and independently reserved quota for both requests. Caller owns
+    exclusive session execution and retry/backoff policy. This does not start
+    sessions, upload media, record receipts, or publish videos.
+    """
+    import http.client
+    import json
+
+    args = dict(expected_channel=expected_channel, media_sha256=media_sha256,
+                metadata_sha256=metadata_sha256, total=total, session_url=session_url)
+    if prepare_status_probe(conn, **args) is None:
+        return UploadDecision('reconcile')
+    if check_authenticated_channel(access_token=access_token,
+                                   expected_channel=expected_channel) != 'matched_expected_channel':
+        return UploadDecision('blocked_channel_verification')
+    # Recheck after the external ownership read in case a receipt appeared.
+    request = prepare_status_probe(conn, **args)
+    if request is None:
+        return UploadDecision('reconcile')
+    method, path, headers, body = request
+
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('ambiguous JSON')
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError('invalid JSON constant')
+
+    connection = None
+    try:
+        connection = http.client.HTTPSConnection('www.googleapis.com', timeout=10)
+        connection.request(method, path, body=body,
+                           headers=dict(headers, Authorization='Bearer ' + access_token,
+                                        Accept='application/json', **{'Accept-Encoding': 'identity'}))
+        response = connection.getresponse()
+        status = response.status
+        if status == 308:
+            ranges = [v for k, v in response.getheaders() if k.lower() == 'range']
+            if len(ranges) > 1:
+                return UploadDecision('reconcile')
+            # A redirect or replacement session is never followed automatically.
+            if any(k.lower() == 'location' for k, _ in response.getheaders()):
+                return UploadDecision('reconcile')
+            return interpret_status(status, total, ranges[0] if ranges else None)
+        if status in (200, 201):
+            raw = response.read(65537)
+            if len(raw) > 65536:
+                return UploadDecision('reconcile')
+            payload = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys,
+                                 parse_constant=reject_constant)
+            if not isinstance(payload, dict) or 'error' in payload:
+                return UploadDecision('reconcile')
+            return interpret_status(status, total, video_id=payload.get('id'))
+        return interpret_status(status, total)
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        return UploadDecision('reconcile')
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except (OSError, http.client.HTTPException):
+                pass
