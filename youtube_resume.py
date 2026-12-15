@@ -363,9 +363,11 @@ def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
     # a receipt that was changed or became uncommitted during that request.
     if committed_receipt() != video_id:
         return 'reconcile'
-    return check_authenticated_video(access_token=access_token,
-                                     expected_id=video_id,
-                                     expected_channel=expected_channel)
+    result = check_authenticated_video(access_token=access_token,
+                                       expected_id=video_id,
+                                       expected_channel=expected_channel)
+    # The provider result must still refer to the committed receipt.
+    return result if committed_receipt() == video_id else 'reconcile'
 
 
 def prepare_status_probe(conn, *, expected_channel: str, media_sha256: str,
@@ -422,9 +424,6 @@ def execute_status_probe(conn, *, access_token: str, expected_channel: str,
     exclusive session execution and retry/backoff policy. This does not start
     sessions, upload media, record receipts, or publish videos.
     """
-    import http.client
-    import json
-
     args = dict(expected_channel=expected_channel, media_sha256=media_sha256,
                 metadata_sha256=metadata_sha256, total=total, session_url=session_url)
     if prepare_status_probe(conn, **args) is None:
@@ -436,6 +435,16 @@ def execute_status_probe(conn, *, access_token: str, expected_channel: str,
     request = prepare_status_probe(conn, **args)
     if request is None:
         return UploadDecision('reconcile')
+    decision = _send_status_probe(access_token, total, request)
+    # A concurrent receipt/binding change invalidates even a successful probe.
+    # This is a recheck, not a substitute for exclusive execution by the caller.
+    return decision if prepare_status_probe(conn, **args) == request else UploadDecision('reconcile')
+
+
+def _send_status_probe(access_token, total, request):
+    """Internal transport; caller validates binding before and after IO."""
+    import http.client
+    import json
     method, path, headers, body = request
 
     def unique_keys(pairs):
