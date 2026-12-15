@@ -315,3 +315,42 @@ def check_authenticated_video(*, access_token: str, expected_id: str,
         path='/youtube/v3/videos?part=snippet%2Cstatus%2CprocessingDetails&id=' + expected_id)
     return verify_video_resource(expected_id=expected_id,
                                  expected_channel=expected_channel, response=payload)
+
+
+def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
+                              media_sha256: str, metadata_sha256: str) -> str:
+    """Read a previously recorded upload using the same owner credential.
+
+    Never creates or changes a binding, starts an upload, or marks publication.
+    A missing or inconsistent receipt stays in reconciliation. The caller must
+    supply the hashes of the reviewed bytes, secure authorized credentials and
+    independently verified API quota. Provider public status is not a playback
+    or monetization receipt.
+    """
+    import sqlite3
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)
+            or not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)):
+        raise ValueError('invalid upload reconciliation identity')
+    try:
+        rows = conn.execute("""SELECT b.metadata_sha256, r.video_id
+            FROM youtube_upload_bindings AS b
+            JOIN youtube_upload_receipts AS r
+              ON b.channel=r.channel AND b.media_sha256=r.media_sha256
+            WHERE b.channel=? AND b.media_sha256=? LIMIT 2""",
+            (expected_channel, media_sha256)).fetchall()
+    except sqlite3.OperationalError:
+        return 'reconcile'
+    if (len(rows) != 1 or rows[0][0] != metadata_sha256
+            or not isinstance(rows[0][1], str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{11}', rows[0][1])):
+        return 'reconcile'
+    if check_authenticated_channel(access_token=access_token,
+                                   expected_channel=expected_channel) != 'matched_expected_channel':
+        return 'blocked_channel_verification'
+    return check_authenticated_video(access_token=access_token,
+                                     expected_id=rows[0][1],
+                                     expected_channel=expected_channel)
