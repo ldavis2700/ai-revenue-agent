@@ -441,4 +441,39 @@ class ResumeTests(unittest.TestCase):
             self.assertEqual(db.total_changes, before)
         db.close()
 
+    def test_probe_and_video_results_invalidated_by_mid_request_changes(self):
+        import sqlite3
+        from unittest.mock import patch
+        from youtube_resume import (bind_upload_session, record_upload_receipt,
+                                    execute_status_probe, reconcile_recorded_upload, UploadDecision)
+        channel = 'UC' + 'a'*22
+        session = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        args = dict(expected_channel=channel, media_sha256='a'*64,
+                    metadata_sha256='b'*64, total=123, session_url=session)
+        db = sqlite3.connect(':memory:')
+        bind_upload_session(db, observed_channel=channel, **args)
+        db.commit()
+        receipt = dict(channel=channel, observed_channel=channel,
+                       media_sha256=args['media_sha256'], metadata_sha256=args['metadata_sha256'],
+                       session_url=session, video_id='abcDEF_123-')
+        def receipt_arrived(*unused):
+            record_upload_receipt(db, **receipt)
+            db.commit()
+            return UploadDecision('resume', 24)
+        with patch('youtube_resume.check_authenticated_channel', return_value='matched_expected_channel'), \
+                patch('youtube_resume._send_status_probe', side_effect=receipt_arrived):
+            self.assertEqual(execute_status_probe(db, access_token='fictional-token', **args),
+                             UploadDecision('reconcile'))
+        def changed_video(**unused):
+            db.execute("UPDATE youtube_upload_receipts SET video_id=?", ('abcDEF_124-',))
+            db.commit()
+            return 'provider_reports_public'
+        with patch('youtube_resume.check_authenticated_channel', return_value='matched_expected_channel'), \
+                patch('youtube_resume.check_authenticated_video', side_effect=changed_video):
+            self.assertEqual(reconcile_recorded_upload(db, access_token='fictional-token',
+                expected_channel=channel, media_sha256=args['media_sha256'],
+                metadata_sha256=args['metadata_sha256']), 'reconcile')
+        db.close()
+
+
 if __name__ == '__main__': unittest.main()
