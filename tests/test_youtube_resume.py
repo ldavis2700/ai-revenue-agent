@@ -161,4 +161,23 @@ class ResumeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_video_resource(expected_id='bad', expected_channel=channel, response={})
 
+    def test_owned_channel_response_fails_closed(self):
+        from youtube_resume import verify_owned_channel
+        channel = 'UC' + 'a' * 22
+        good = {'items': [{'id': channel}], 'pageInfo': {'totalResults': 1}}
+        self.assertEqual(verify_owned_channel(expected_channel=channel, response=good),
+                         'matched_expected_channel')
+        for bad in (None, {}, {'items': []}, {'items': [None]},
+                    {'items': [{'id': 'UC' + 'b' * 22}]},
+                    {'items': good['items'] * 2},
+                    dict(good, nextPageToken='other'), dict(good, prevPageToken='other'),
+                    dict(good, error={}), dict(good, pageInfo={'totalResults': 2}),
+                    dict(good, pageInfo={'totalResults': True}),
+                    dict(good, pageInfo=[])):
+            with self.subTest(response=bad):
+                self.assertEqual(verify_owned_channel(expected_channel=channel, response=bad),
+                                 'blocked_channel_verification')
+        with self.assertRaises(ValueError):
+            verify_owned_channel(expected_channel='bad', response=good)
+
 if __name__ == '__main__': unittest.main()
