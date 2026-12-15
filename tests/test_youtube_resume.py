@@ -54,4 +54,38 @@ class ResumeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '^invalid upload session endpoint$'):
                     validate_session_url(bad)
 
+
+    def test_binding_persists_and_rejects_conflicts(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from youtube_resume import bind_upload_session
+        channel = 'UC' + 'a' * 22
+        args = dict(expected_channel=channel, observed_channel=channel,
+                    media_sha256='a' * 64, metadata_sha256='b' * 64, total=123,
+                    session_url='https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=secret_123')
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'private.sqlite'
+            with sqlite3.connect(path) as conn:
+                bind_upload_session(conn, **args)
+            conn.close()
+            with sqlite3.connect(path) as conn:
+                bind_upload_session(conn, **args)
+                for changes in (
+                    dict(observed_channel='UC' + 'c' * 22),
+                    dict(metadata_sha256='c' * 64),
+                    dict(total=124),
+                    dict(session_url=args['session_url'] + '4'),
+                    dict(media_sha256='d' * 64),
+                    dict(expected_channel='UC' + 'c' * 22, observed_channel='UC' + 'c' * 22),
+                    dict(total=True),
+                ):
+                    with self.subTest(changes=list(changes)):
+                        with self.assertRaisesRegex(ValueError, '^invalid upload binding$|^upload binding conflict
+):
+                            bind_upload_session(conn, **dict(args, **changes))
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_bindings').fetchone()[0], 1)
+            conn.close()
+            self.assertNotIn(b'secret_123', path.read_bytes())
+
 if __name__ == '__main__': unittest.main()
