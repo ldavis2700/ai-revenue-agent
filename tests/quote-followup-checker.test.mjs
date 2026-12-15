@@ -12,3 +12,30 @@ test('every changed field invalidates displayed review; recalc respects opt-out'
 test('current-time shortcut invalidates stale decision',()=>{const {el}=setup();el('sample').click();el('now').click();assert.match(el('at').value,/Z$/);assert.equal(el('output').children[0].textContent,'Fictional example — Not evaluated')});
 test('fictional decisions remain visibly training-only even after edits or current time',()=>{const {el}=setup();el('sample').click();assert.equal(el('output').children[0].textContent,'Fictional example — REVIEW');for(const id of ['status','permission','reply','expires','at']){el(id).oninput();assert.equal(el('output').children[0].textContent,'Fictional example — Not evaluated');el('check').click();assert.match(el('output').children[0].textContent,/^Fictional example — /);assert.match(el('output').children[1].textContent,/Training only/)}el('now').click();assert.equal(el('output').children[0].textContent,'Fictional example — Not evaluated')});
 test('clearing demo erases all synthetic facts and fails closed',()=>{const {el}=setup();el('sample').click();el('reset').click();for(const id of ['status','permission','reply'])assert.equal(el(id).value,'unknown');for(const id of ['expires','at'])assert.equal(el(id).value,'');el('check').click();assert.equal(el('output').children[0].textContent,'HOLD');el('permission').value='no';el('check').click();assert.equal(el('output').children[0].textContent,'STOP')});
+
+test('expiry comparison is invariant across explicit offsets and calendar boundaries',()=>{
+  const {ctx}=setup();
+  const pad=n=>String(n).padStart(2,'0');
+  const stamp=(t,offset)=>{
+    const local=new Date(t+offset*60000).toISOString().slice(0,19);
+    return local+(offset===0?'Z':(offset<0?'-':'+')+pad(Math.floor(Math.abs(offset)/60))+':'+pad(Math.abs(offset)%60));
+  };
+  const offsets=[-840,-720,-480,-420,-330,-1,0,1,330,345,570,765,840];
+  const dates=['2026-01-01T00:00:00Z','2026-03-08T10:00:00Z','2026-11-01T09:00:00Z','2026-12-31T23:59:59Z','2028-02-29T00:00:00Z','2100-03-01T00:00:00Z','2000-02-29T12:00:00Z'];
+  let count=0;
+  for(const d of dates){
+    const end=Date.parse(d);
+    for(const e of offsets)for(const r of offsets)for(const delta of [-1000,0,1000]){
+      const expires=stamp(end,e),at=stamp(end+delta,r);
+      assert.equal(ctx.parseStamp(expires),end);
+      assert.equal(ctx.parseStamp(at),end+delta);
+      assert.equal(ctx.decide({status:'open',permission:'yes',reply:'no',expires,at}).code,delta<0?'REVIEW':'HOLD');
+      count++;
+    }
+  }
+  assert.equal(count,3549);
+  for(const bad of ['2100-02-29T00:00Z','2026-04-31T00:00Z','2026-01-00T00:00Z','2026-12-14T12:60Z','2026-12-14T12:00:60Z','2026-12-14T12:00+15:00','2026-12-14T12:00+00:60','2026-12-14T12:00-00:00','2026-12-14T12:00','2026-12-14T12:00 PST']){
+    assert.equal(ctx.parseStamp(bad),null);
+    assert.equal(ctx.decide({status:'open',permission:'yes',reply:'no',expires:bad,at:'2026-12-14T12:00Z'}).code,'HOLD');
+  }
+});
