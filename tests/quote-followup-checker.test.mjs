@@ -39,3 +39,11 @@ test('expiry comparison is invariant across explicit offsets and calendar bounda
     assert.equal(ctx.decide({status:'open',permission:'yes',reply:'no',expires:bad,at:'2026-12-14T12:00Z'}).code,'HOLD');
   }
 });
+
+test('checker has only fixed opt-in navigation and no direct data transmission primitives',()=>{
+  const links=[...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/gi)].map(m=>m[1].replace(/&amp;/g,'&'));
+  assert.deepEqual(links,['/?utm_source=railway&utm_medium=resource&utm_campaign=quote_followup#lead-form']);
+  assert.doesNotMatch(html,/<(?:form|iframe|img|link|object|embed)\b|<script\b[^>]*\bsrc\s*=/i);
+  assert.doesNotMatch(html,/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB)\b|document\.cookie|location\s*\.\s*(?:assign|replace)|window\.open/i);
+  assert.doesNotMatch(html,/<(?:input|select)\b[^>]*\bname\s*=/i);
+});
