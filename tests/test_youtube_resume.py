@@ -87,4 +87,47 @@ class ResumeTests(unittest.TestCase):
             conn.close()
             self.assertNotIn(b'secret_123', path.read_bytes())
 
+
+    def test_receipt_requires_binding_and_is_immutable(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from youtube_resume import bind_upload_session, record_upload_receipt
+        channel = 'UC' + 'a' * 22
+        bind = dict(expected_channel=channel, observed_channel=channel,
+                    media_sha256='a' * 64, metadata_sha256='b' * 64, total=123,
+                    session_url='https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=secret_123')
+        receipt = dict(channel=channel, observed_channel=channel,
+                       media_sha256=bind['media_sha256'], metadata_sha256=bind['metadata_sha256'],
+                       session_url=bind['session_url'], video_id='abcDEF_123-')
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'private.sqlite'
+            with sqlite3.connect(path) as conn:
+                with self.assertRaises(ValueError):
+                    record_upload_receipt(conn, **receipt)
+                bind_upload_session(conn, **bind)
+                for changes in (
+                    dict(observed_channel='UC' + 'z' * 22),
+                    dict(metadata_sha256='c' * 64),
+                    dict(media_sha256='c' * 64),
+                    dict(session_url=bind['session_url'] + '4'),
+                    dict(video_id='bad'),
+                ):
+                    with self.assertRaises(ValueError):
+                        record_upload_receipt(conn, **dict(receipt, **changes))
+                record_upload_receipt(conn, **receipt)
+            conn.close()
+            with sqlite3.connect(path) as conn:
+                record_upload_receipt(conn, **receipt)
+                with self.assertRaises(ValueError):
+                    record_upload_receipt(conn, **dict(receipt, video_id='abcDEF_124-'))
+                other = dict(bind, media_sha256='d' * 64, session_url=bind['session_url'] + '5')
+                bind_upload_session(conn, **other)
+                with self.assertRaises(ValueError):
+                    record_upload_receipt(conn, **dict(receipt, media_sha256=other['media_sha256'],
+                                                       session_url=other['session_url']))
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_receipts').fetchone()[0], 1)
+            conn.close()
+            self.assertNotIn(b'secret_123', path.read_bytes())
+
 if __name__ == '__main__': unittest.main()
