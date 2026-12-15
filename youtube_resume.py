@@ -161,3 +161,49 @@ def record_upload_receipt(conn, *, channel: str, media_sha256: str,
         (channel, media_sha256)).fetchone()
     if saved is None or tuple(saved) != (video_id,):
         raise ValueError('upload receipt conflict')
+
+
+def verify_video_resource(*, expected_id: str, expected_channel: str,
+                          response: dict) -> str:
+    """Classify an authenticated videos.list result, without network effects.
+
+    The caller must use owner-authorized OAuth and request snippet,status,
+    processingDetails for the exact previously recorded video ID. This does
+    not verify the response's provenance or public watch-page availability.
+    Never treat a missing/mismatched result as permission to upload again.
+    """
+    if (not isinstance(expected_id, str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{11}', expected_id)
+            or not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
+        raise ValueError('invalid video verification identity')
+    if not isinstance(response, dict):
+        return 'reconcile'
+    items = response.get('items')
+    if not isinstance(items, list) or len(items) != 1:
+        return 'reconcile'
+    video = items[0]
+    if not isinstance(video, dict) or video.get('id') != expected_id:
+        return 'reconcile'
+    snippet = video.get('snippet')
+    status = video.get('status')
+    processing = video.get('processingDetails')
+    if (not isinstance(snippet, dict) or not isinstance(status, dict)
+            or snippet.get('channelId') != expected_channel):
+        return 'reconcile'
+    upload = status.get('uploadStatus')
+    privacy = status.get('privacyStatus')
+    if upload in ('failed', 'rejected', 'deleted'):
+        return 'blocked_provider_failure'
+    if not isinstance(processing, dict):
+        return 'reconcile'
+    phase = processing.get('processingStatus')
+    if phase in ('failed', 'terminated'):
+        return 'blocked_provider_failure'
+    if upload not in ('uploaded', 'processed') or privacy not in ('private', 'unlisted', 'public'):
+        return 'reconcile'
+    if phase == 'processing':
+        return 'wait_processing'
+    if phase != 'succeeded' or upload != 'processed':
+        return 'reconcile'
+    return 'provider_reports_public' if privacy == 'public' else 'processed_nonpublic'
