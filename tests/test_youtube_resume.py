@@ -359,4 +359,72 @@ class ResumeTests(unittest.TestCase):
         conn.close()
 
 
+
+
+    def test_execute_status_probe_transport(self):
+        import sqlite3
+        import http.client
+        from unittest.mock import patch
+        from youtube_resume import bind_upload_session, execute_status_probe, UploadDecision
+        channel = 'UC' + 'a'*22
+        token = 'fictional-test-token'
+        session = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        args = dict(expected_channel=channel, media_sha256='a'*64,
+                    metadata_sha256='b'*64, total=123, session_url=session)
+        db = sqlite3.connect(':memory:')
+        with patch('youtube_resume.check_authenticated_channel') as owner, \
+                patch('http.client.HTTPSConnection') as connect:
+            self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                             UploadDecision('reconcile'))
+            owner.assert_not_called()
+            connect.assert_not_called()
+            bind_upload_session(db, observed_channel=channel, **args)
+            db.commit()
+            owner.return_value = 'blocked_channel_verification'
+            self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                             UploadDecision('blocked_channel_verification'))
+            connect.assert_not_called()
+            owner.return_value = 'matched_expected_channel'
+            connection = connect.return_value
+            response = connection.getresponse.return_value
+            response.status = 308
+            response.getheaders.return_value = [('Range', 'bytes=0-23')]
+            before = db.total_changes
+            self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                             UploadDecision('resume', 24))
+            connect.assert_called_once_with('www.googleapis.com', timeout=10)
+            connection.request.assert_called_once_with('PUT',
+                '/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional',
+                body=b'', headers={'Content-Length': '0', 'Content-Range': 'bytes */123',
+                    'Authorization': 'Bearer ' + token, 'Accept': 'application/json',
+                    'Accept-Encoding': 'identity'})
+            response.read.assert_not_called()
+            connection.close.assert_called_once()
+            for headers in ([('Range','bytes=0-23'),('range','bytes=0-24')],
+                            [('Location','https://example.com/')], [('Range','bytes=0-122')]):
+                response.getheaders.return_value = headers
+                self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                                 UploadDecision('reconcile'))
+            response.getheaders.return_value = []
+            self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                             UploadDecision('resume', 0))
+            response.status = 201
+            response.read.return_value = b'{"id":"abcDEF_123-"}'
+            self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                             UploadDecision('verify_channel_and_processing', video_id='abcDEF_123-'))
+            for bad in (b'{"id":"abcDEF_123-","id":"abcDEF_124-"}', b'x'*65537, b'[]'):
+                response.read.return_value = bad
+                self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                                 UploadDecision('reconcile'))
+            for status, action in ((302,'reconcile'),(403,'blocked_authorization_or_quota'),
+                                   (404,'reconcile_expired_session'),(503,'backoff_then_probe')):
+                response.status = status
+                self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                                 UploadDecision(action))
+            connection.request.side_effect = http.client.HTTPException('fictional secret')
+            self.assertEqual(execute_status_probe(db, access_token=token, **args),
+                             UploadDecision('reconcile'))
+            self.assertEqual(db.total_changes, before)
+        db.close()
+
 if __name__ == '__main__': unittest.main()
