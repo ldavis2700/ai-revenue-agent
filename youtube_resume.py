@@ -177,7 +177,13 @@ def verify_video_resource(*, expected_id: str, expected_channel: str,
             or not isinstance(expected_channel, str)
             or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
         raise ValueError('invalid video verification identity')
-    if not isinstance(response, dict):
+    if (not isinstance(response, dict) or 'error' in response
+            or response.get('nextPageToken') or response.get('prevPageToken')):
+        return 'reconcile'
+    page = response.get('pageInfo')
+    if page is not None and (not isinstance(page, dict)
+            or type(page.get('totalResults')) is not int
+            or page['totalResults'] != 1):
         return 'reconcile'
     items = response.get('items')
     if not isinstance(items, list) or len(items) != 1:
