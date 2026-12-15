@@ -130,4 +130,35 @@ class ResumeTests(unittest.TestCase):
             conn.close()
             self.assertNotIn(b'secret_123', path.read_bytes())
 
+
+
+    def test_provider_video_status_is_not_publication_receipt(self):
+        from youtube_resume import verify_video_resource
+        channel = 'UC' + 'a' * 22
+        vid = 'abcDEF_123-'
+        def check(items):
+            return verify_video_resource(expected_id=vid, expected_channel=channel,
+                                         response={'items': items})
+        def item(upload='processed', privacy='public', phase='succeeded', **changes):
+            return dict({'id': vid, 'snippet': {'channelId': channel},
+                         'status': {'uploadStatus': upload, 'privacyStatus': privacy},
+                         'processingDetails': {'processingStatus': phase}}, **changes)
+        self.assertEqual(check([item()]), 'provider_reports_public')
+        for privacy in ('private', 'unlisted'):
+            self.assertEqual(check([item(privacy=privacy)]), 'processed_nonpublic')
+        self.assertEqual(check([item(upload='uploaded', phase='processing')]), 'wait_processing')
+        for upload in ('failed', 'rejected', 'deleted'):
+            self.assertEqual(check([item(upload=upload)]), 'blocked_provider_failure')
+        for phase in ('failed', 'terminated'):
+            self.assertEqual(check([item(phase=phase)]), 'blocked_provider_failure')
+        for items in ([], [item(), item()], [None], [item(id='bad')],
+                      [item(snippet={'channelId': 'UC' + 'b' * 22})],
+                      [item(status=None)], [item(processingDetails=None)],
+                      [item(privacy='unknown')], [item(upload='uploaded')],
+                      [item(phase='unknown')]):
+            with self.subTest(items=items):
+                self.assertEqual(check(items), 'reconcile')
+        with self.assertRaises(ValueError):
+            verify_video_resource(expected_id='bad', expected_channel=channel, response={})
+
 if __name__ == '__main__': unittest.main()
