@@ -241,3 +241,50 @@ def verify_owned_channel(*, expected_channel: str, response: dict) -> str:
             or page['totalResults'] != 1):
         return 'blocked_channel_verification'
     return 'matched_expected_channel'
+
+
+def check_authenticated_channel(*, access_token: str, expected_channel: str) -> str:
+    """Read the owned channel using the exact caller-supplied upload credential.
+
+    Fixed HTTPS destination, no redirects, bounded response, no token logging.
+    A match is channel evidence only: it is not upload-scope, quota, consent,
+    credential persistence, or publication evidence. No upload is performed.
+    """
+    import http.client
+    import json
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)):
+        raise ValueError('invalid expected channel')
+    if (not isinstance(access_token, str)
+            or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}', access_token)):
+        return 'blocked_channel_verification'
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('ambiguous JSON')
+            result[key] = value
+        return result
+    connection = None
+    try:
+        connection = http.client.HTTPSConnection('www.googleapis.com', timeout=10)
+        connection.request('GET', '/youtube/v3/channels?part=id&mine=true',
+                           headers={'Authorization': 'Bearer ' + access_token,
+                                    'Accept': 'application/json',
+                                    'Accept-Encoding': 'identity'})
+        response = connection.getresponse()
+        if response.status != 200:
+            return 'blocked_channel_verification'
+        body = response.read(65537)
+        if len(body) > 65536:
+            return 'blocked_channel_verification'
+        payload = json.loads(body.decode('utf-8'), object_pairs_hook=unique_keys)
+        return verify_owned_channel(expected_channel=expected_channel, response=payload)
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        return 'blocked_channel_verification'
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except OSError:
+                pass
