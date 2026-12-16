@@ -949,7 +949,7 @@ class GuardedStartTests(unittest.TestCase):
                     expected_channel='UC'+'a'*22, media_sha256='a'*64,
                     reviewed_metadata_sha256=digest, total=1234)
         with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp)/'private.sqlite') as conn:
-            with patch('youtube_resume.check_authenticated_channel', return_value=args['expected_channel']) as own:
+            with patch('youtube_resume._read_youtube_resource', return_value={'items': [{'id': args['expected_channel']}], 'pageInfo': {'totalResults': 1}}) as own:
                 with self.assertRaises(ValueError):
                     prepare_guarded_upload_start(conn, **dict(args, title='Changed'))
                 own.assert_not_called()
@@ -959,7 +959,7 @@ class GuardedStartTests(unittest.TestCase):
                 self.assertIsNotNone(result)
                 day, request = result
                 self.assertEqual(request[0], 'POST')
-                own.assert_called_once_with(access_token='synthetic-token', expected_channel=args['expected_channel'])
+                own.assert_called_once_with(access_token='synthetic-token', path='/youtube/v3/channels?part=id&mine=true')
                 self.assertEqual(conn.execute('SELECT general_units,upload_units FROM youtube_quota_attempts WHERE project_id=?', ('project-a',)).fetchone(), (1,1))
                 self.assertEqual(conn.execute('SELECT attempt_id FROM youtube_upload_start_intents').fetchone(), ('start-a',))
                 self.assertIsNone(prepare_guarded_upload_start(conn, **args))
@@ -967,7 +967,7 @@ class GuardedStartTests(unittest.TestCase):
                 self.assertIsNone(prepare_guarded_upload_start(conn, **dict(args, attempt_id='start-b')))
                 self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0],1)
                 self.assertFalse(any('synthetic-token' in line for line in conn.iterdump()))
-            with patch('youtube_resume.check_authenticated_channel', return_value='UC'+'z'*22):
+            with patch('youtube_resume._read_youtube_resource', return_value={'items': [{'id': 'UC'+'z'*22}]}):
                 self.assertIsNone(prepare_guarded_upload_start(conn, **dict(args, attempt_id='start-c',media_sha256='c'*64)))
                 self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0],1)
                 self.assertEqual(conn.execute('SELECT count(*) FROM youtube_quota_attempts WHERE project_id=?', ('project-a',)).fetchone()[0],3)
