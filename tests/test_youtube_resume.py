@@ -1016,4 +1016,40 @@ class GuardedStartTests(unittest.TestCase):
                 own.assert_not_called()
                 self.assertEqual(conn.execute('SELECT count(*) FROM youtube_quota_attempts').fetchone()[0],1)
 
+
+class ReviewedChunkTests(unittest.TestCase):
+    def test_chunk_bytes_and_headers_bound_to_complete_reviewed_hash(self):
+        import hashlib, tempfile
+        from pathlib import Path
+        from youtube_resume import prepare_reviewed_upload_chunk
+        raw = bytes(range(256)) * 5000 + b'end'
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'reviewed.mp4'
+            p.write_bytes(raw)
+            args = dict(media_sha256=hashlib.sha256(raw).hexdigest(), total=len(raw),
+                        chunk_size=256*1024)
+            for start in (0, 1000001, 1048500, len(raw)-3):
+                headers, body = prepare_reviewed_upload_chunk(p, **args,
+                    decision=UploadDecision('resume',start))
+                expected = raw[start:start+args['chunk_size']]
+                self.assertEqual(body,expected)
+                self.assertEqual(headers['Content-Length'],str(len(expected)))
+                self.assertEqual(headers['Content-Range'],f'bytes {start}-{start+len(expected)-1}/{len(raw)}')
+            p.write_bytes(b'z'+raw[1:])
+            with self.assertRaises(ValueError):
+                prepare_reviewed_upload_chunk(p, **args,decision=UploadDecision('resume',len(raw)-3))
+            self.assertEqual(body,b'end')
+
+    def test_bad_offsets_and_sizes_fail_closed(self):
+        from youtube_resume import prepare_reviewed_upload_chunk
+        for decision in (UploadDecision('reconcile'), UploadDecision('resume',True),
+                         UploadDecision('resume',-1), UploadDecision('resume',10),
+                         UploadDecision('resume',0,'abcDEF_123-')):
+            with self.assertRaises(ValueError):
+                prepare_reviewed_upload_chunk('missing',media_sha256='a'*64,total=10,decision=decision)
+        for size in (0,1,True,256*1024+1,5*1024*1024):
+            with self.assertRaises(ValueError):
+                prepare_reviewed_upload_chunk('missing',media_sha256='a'*64,total=10,
+                    decision=UploadDecision('resume',0),chunk_size=size)
+
 if __name__ == '__main__': unittest.main()
