@@ -513,6 +513,17 @@ class ResumeTests(unittest.TestCase):
                     with self.assertRaises(ValueError): reserve('bad', general=bad)
             db.close()
 
+    def test_quota_reservation_rejects_ephemeral_main_database(self):
+        import sqlite3
+        from youtube_resume import reserve_reconciliation_quota
+        args = dict(project_id='project-a', attempt_id='ephemeral',
+                    general_units=1, upload_units=1, general_limit=2, upload_limit=2)
+        for target in (':memory:', '', 'file:quota?mode=memory&cache=shared'):
+            with sqlite3.connect(target, uri=True) as db:
+                self.assertFalse(reserve_reconciliation_quota(db, **args))
+                self.assertFalse(db.in_transaction)
+                self.assertEqual(db.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE 'youtube_quota_%'").fetchone()[0], 0)
+
     def test_quota_midnight_and_competing_connection_fail_closed(self):
         import sqlite3
         import tempfile
