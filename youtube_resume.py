@@ -751,3 +751,47 @@ def reserve_upload_start(conn, *, channel: str, media_sha256: str,
         if conn.in_transaction:
             conn.rollback()
         return False
+
+
+def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
+                                 media_sha256: str, metadata_sha256: str,
+                                 total: int, attempt_id: str, status: int,
+                                 locations) -> bool:
+    """Commit hash-only session binding for the exact reserved start intent.
+
+    Only a single valid Location from a successful provider response is
+    accepted. Caller independently verifies OAuth ownership and retains the
+    session URI in private secure storage before invoking this helper.
+    Ambiguous outcomes leave the original intent fenced; no retry is granted.
+    No network calls, credentials, publication or secret URI storage here.
+    """
+    import sqlite3
+    if (type(status) is not int or status != 200
+            or not isinstance(locations, (tuple, list)) or len(locations) != 1
+            or observed_channel != channel or conn.in_transaction):
+        return False
+    try:
+        session_url = validate_session_url(locations[0])
+        if not any(row[1] == 'main' and row[2] for row in conn.execute('PRAGMA database_list')):
+            return False
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute("""SELECT metadata_sha256, total, attempt_id
+            FROM youtube_upload_start_intents WHERE channel=? AND media_sha256=?""",
+            (channel, media_sha256)).fetchone()
+        if row is None or tuple(row) != (metadata_sha256, total, attempt_id):
+            conn.rollback()
+            return False
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='youtube_upload_receipts'").fetchone():
+            if conn.execute("""SELECT 1 FROM youtube_upload_receipts
+                    WHERE channel=? AND media_sha256=?""", (channel, media_sha256)).fetchone():
+                conn.rollback()
+                return False
+        bind_upload_session(conn, expected_channel=channel, observed_channel=observed_channel,
+                            media_sha256=media_sha256, metadata_sha256=metadata_sha256,
+                            total=total, session_url=session_url)
+        conn.commit()
+        return True
+    except (sqlite3.Error, ValueError):
+        if conn.in_transaction:
+            conn.rollback()
+        return False
