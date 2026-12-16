@@ -834,4 +834,33 @@ class PrivateSessionRetentionTests(unittest.TestCase):
             self.assertEqual(target.read_text(), url)
 
 
+
+class IntegratedPrivateBindingTests(unittest.TestCase):
+    def test_binding_commits_only_after_private_retention(self):
+        import hashlib, sqlite3, tempfile
+        from pathlib import Path
+        from youtube_resume import reserve_upload_start, bind_reserved_start_response, load_private_session
+        intent = dict(channel='UC'+'a'*22, media_sha256='a'*64,
+                      metadata_sha256='b'*64, total=1234, attempt_id='integrated-1')
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=synthetic_integrated'
+        args = dict(intent, observed_channel=intent['channel'], status=200, locations=[url])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = root/'sessions'
+            private.mkdir(mode=0o700)
+            with sqlite3.connect(root/'ledger.sqlite') as conn:
+                self.assertFalse(bind_reserved_start_response(conn, **args, private_directory=private))
+                self.assertTrue(reserve_upload_start(conn, **intent))
+                self.assertFalse(bind_reserved_start_response(conn, **dict(args, attempt_id='wrong'), private_directory=private))
+                self.assertEqual(list(private.iterdir()), [])
+                self.assertFalse(bind_reserved_start_response(conn, **args, private_directory=root/'missing'))
+                self.assertTrue(bind_reserved_start_response(conn, **args, private_directory=private))
+                digest = hashlib.sha256(url.encode('ascii')).hexdigest()
+                self.assertEqual(load_private_session(private, digest), url)
+                self.assertEqual(conn.execute('SELECT session_sha256 FROM youtube_upload_bindings').fetchone()[0], digest)
+                self.assertFalse(bind_reserved_start_response(conn, **dict(args, locations=[url+'2']), private_directory=private))
+                self.assertEqual(len(list(private.iterdir())), 1)
+                self.assertFalse(reserve_upload_start(conn, **intent))
+                self.assertFalse(any('synthetic_integrated' in line for line in conn.iterdump()))
+
 if __name__ == '__main__': unittest.main()
