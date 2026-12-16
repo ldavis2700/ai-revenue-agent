@@ -551,6 +551,7 @@ class ResumeTests(unittest.TestCase):
 
     def test_reserved_status_probe_requires_channel_lookup_quota(self):
         import sqlite3
+        from contextlib import closing
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
@@ -560,7 +561,7 @@ class ResumeTests(unittest.TestCase):
                        metadata_sha256='b'*64, total=123,
                        session_url='https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional')
         with tempfile.TemporaryDirectory() as directory:
-            with sqlite3.connect(Path(directory) / 'probe.sqlite') as db:
+            with closing(sqlite3.connect(Path(directory) / 'probe.sqlite')) as db:
                 bind_upload_session(db, observed_channel=channel, **binding)
                 db.commit()
                 with patch('youtube_resume.execute_status_probe') as transport:
@@ -574,7 +575,6 @@ class ResumeTests(unittest.TestCase):
                     transport.assert_not_called()
                 self.assertFalse(db.in_transaction)
                 self.assertEqual(db.execute("SELECT count(*) FROM sqlite_master WHERE name IN ('youtube_probe_claims','youtube_quota_attempts')").fetchone()[0], 0)
-                db.close()
 
     def test_reserved_status_probe_exclusion_and_budget(self):
         import sqlite3
