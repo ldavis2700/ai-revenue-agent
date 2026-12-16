@@ -756,7 +756,8 @@ def reserve_upload_start(conn, *, channel: str, media_sha256: str,
 def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
                                  media_sha256: str, metadata_sha256: str,
                                  total: int, attempt_id: str, status: int,
-                                 locations, private_directory=None) -> bool:
+                                 locations, private_directory=None,
+                                 recovery_session_sha256=None) -> bool:
     """Commit hash-only session binding for the exact reserved start intent.
 
     Only a single valid Location from a successful provider response is
@@ -764,9 +765,16 @@ def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
     session URI in private secure storage before invoking this helper, or pass
     an existing private_directory to retain it under the same DB write lock.
     Ambiguous outcomes leave the original intent fenced; no retry is granted.
-    No network calls, credentials, publication or secret URI storage here.
+    Explicit recovery requires the digest of the original successful response
+    independently matched to this exact attempt, not a digest found by scanning
+    the directory. It only revalidates and syncs the existing file; no POST replay.
+    No network calls, credentials or publication here.
     """
     import sqlite3
+    if (recovery_session_sha256 is not None and (private_directory is None
+            or not isinstance(recovery_session_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', recovery_session_sha256))):
+        return False
     if (type(status) is not int or status != 200
             or not isinstance(locations, (tuple, list)) or len(locations) != 1
             or observed_channel != channel or conn.in_transaction):
@@ -793,14 +801,15 @@ def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
         if private_directory is not None:
             import hashlib
             digest = hashlib.sha256(session_url.encode('ascii')).hexdigest()
-            try:
+            if recovery_session_sha256 is not None:
+                if recovery_session_sha256 != digest:
+                    conn.rollback()
+                    return False
+                retained = recovery_session_sha256
+            else:
                 retained = retain_private_session(private_directory, session_url)
-            except ValueError:
-                # An existing file might be from an interrupted write. Do not
-                # silently accept it or replay the POST; reconcile explicitly.
-                conn.rollback()
-                return False
-            if retained != digest or load_private_session(private_directory, digest) != session_url:
+            if retained != digest or load_private_session(private_directory, digest,
+                    sync=(recovery_session_sha256 is not None)) != session_url:
                 conn.rollback()
                 return False
         conn.commit()
@@ -863,7 +872,7 @@ def retain_private_session(directory, session_url: str) -> str:
     return digest
 
 
-def load_private_session(directory, session_sha256: str) -> str:
+def load_private_session(directory, session_sha256: str, *, sync: bool = False) -> str:
     """Read and validate a private URI by its exact expected digest.
 
     A missing, altered, linked, overly permissive or partial file is a
@@ -891,7 +900,11 @@ def load_private_session(directory, session_sha256: str) -> str:
                     raw = stream.read(8193)
                 if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), session_sha256):
                     raise ValueError('session digest mismatch')
-                return validate_session_url(raw.decode('ascii'))
+                url = validate_session_url(raw.decode('ascii'))
+                if sync:
+                    os.fsync(fd)
+                    os.fsync(directory_fd)
+                return url
             finally:
                 os.close(fd)
         finally:
