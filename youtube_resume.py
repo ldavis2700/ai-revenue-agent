@@ -795,3 +795,92 @@ def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
         if conn.in_transaction:
             conn.rollback()
         return False
+
+
+def _private_session_directory(directory):
+    """Open an existing operator-provisioned private directory on POSIX."""
+    import os
+    import stat
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError('session directory must be private')
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def retain_private_session(directory, session_url: str) -> str:
+    """Durably retain a validated URI under its digest, without overwriting.
+
+    Requires an existing trusted 0700 directory on private persistent storage;
+    parent directories, backups, disk encryption and lifecycle are operator
+    responsibilities. URI is plaintext in a 0600 file, not in SQLite or logs.
+    No network calls or authorization. A partial write requires reconciliation;
+    never replace an existing file or retry the provider's POST on failure.
+    """
+    import hashlib
+    import os
+    raw = validate_session_url(session_url).encode('ascii')
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        directory_fd = _private_session_directory(directory)
+        try:
+            fd = os.open(digest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=directory_fd)
+            try:
+                os.fchmod(fd, 0o600)
+                view = memoryview(raw)
+                while view:
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise OSError('short write')
+                    view = view[written:]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except (OSError, ValueError) as exc:
+        raise ValueError('private session retention requires reconciliation') from None
+    return digest
+
+
+def load_private_session(directory, session_sha256: str) -> str:
+    """Read and validate a private URI by its exact expected digest.
+
+    A missing, altered, linked, overly permissive or partial file is a
+    reconciliation failure, not permission to initiate another upload.
+    Never log or return the URI to a public caller.
+    """
+    import hashlib
+    import hmac
+    import os
+    import stat
+    if not isinstance(session_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', session_sha256):
+        raise ValueError('invalid session digest')
+    try:
+        directory_fd = _private_session_directory(directory)
+        try:
+            fd = os.open(session_sha256, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory_fd)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+                        or not 1 <= info.st_size <= 8192):
+                    raise ValueError('invalid private session file')
+                with os.fdopen(fd, 'rb', closefd=False) as stream:
+                    raw = stream.read(8193)
+                if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), session_sha256):
+                    raise ValueError('session digest mismatch')
+                return validate_session_url(raw.decode('ascii'))
+            finally:
+                os.close(fd)
+        finally:
+            os.close(directory_fd)
+    except (OSError, ValueError, UnicodeError):
+        raise ValueError('private session recovery requires reconciliation') from None
