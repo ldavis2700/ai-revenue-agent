@@ -916,3 +916,49 @@ def load_private_session(directory, session_sha256: str, *, sync: bool = False) 
             os.close(directory_fd)
     except (OSError, ValueError, UnicodeError):
         raise ValueError('private session recovery requires reconciliation') from None
+
+
+def prepare_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
+                                 general_limit: int, upload_limit: int,
+                                 access_token: str, expected_channel: str,
+                                 media_sha256: str, reviewed_metadata_sha256: str,
+                                 total: int, **metadata):
+    """Prepare one start request after quota, authenticated ownership and intent.
+
+    This performs at most one channel ownership GET; it never sends the POST.
+    The operator must independently verify the OAuth project, actual remaining
+    quota, media bytes and review provenance before calling. The caller must
+    use the same credential and returned request, on the returned quota day,
+    without redirects or automatic retries. The durable private DB must be
+    shared by all workers. Quota is conservatively burned even when ownership
+    or intent admission fails. An uncertain POST must never be replayed.
+    """
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)
+            or not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(access_token, str) or not access_token.strip()):
+        raise ValueError('invalid guarded upload start')
+    request = prepare_resumable_start_request(
+        reviewed_metadata_sha256=reviewed_metadata_sha256, total=total, **metadata)
+    day = _pacific_quota_day()
+    # One channels.list and one videos.insert, separate buckets. No quota
+    # defaults; caller supplies conservative verified project ceilings.
+    if not reserve_reconciliation_quota(conn, project_id=project_id,
+            attempt_id=attempt_id, general_units=1, upload_units=1,
+            general_limit=general_limit, upload_limit=upload_limit):
+        return None
+    if _pacific_quota_day() != day:
+        return None
+    if check_authenticated_channel(access_token=access_token,
+            expected_channel=expected_channel) != expected_channel:
+        return None
+    if _pacific_quota_day() != day:
+        return None
+    if not reserve_upload_start(conn, channel=expected_channel,
+            media_sha256=media_sha256, metadata_sha256=reviewed_metadata_sha256,
+            total=total, attempt_id=attempt_id):
+        return None
+    if _pacific_quota_day() != day:
+        return None
+    return day, request
