@@ -265,6 +265,20 @@ class PublicResearchTests(unittest.TestCase):
                 self.assertEqual(research.summary(db,clock=lambda:100001)['fresh_sources'],0)
                 self.assertEqual(db.execute('SELECT url FROM public_research_sources WHERE source_id=?',(old[0],)).fetchone()[0],old[1])
 
+    def test_duplicate_source_ids_reject_entire_configuration_before_io(self):
+        first = research.SOURCES[0]
+        conflicting = (first[0], 'https://stripe.com/payments/pricing', 'delivery_cost')
+        for duplicate in (first, conflicting):
+            with self.subTest(duplicate=duplicate):
+                with patch.object(research, 'sources', return_value=(first, duplicate)), patch.object(research, 'connect') as connect:
+                    result = research.run(self.path, fetcher=self.fetch, clock=lambda:100000)
+                    self.assertEqual(result['status'], 'invalid_configuration')
+                    self.assertEqual(result['failure_code'], 'duplicate_source_id')
+                    self.assertEqual(result['sources'], [])
+                    self.assertFalse(result['external_actions_allowed'])
+                    connect.assert_not_called()
+                    self.assertEqual(self.calls, [])
+
     def test_retired_failure_does_not_pollute_active_diagnostics(self):
         def denied(url):
             if 'stripe.com' in url:
