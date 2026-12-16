@@ -590,6 +590,11 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
     there is deliberately no time-based takeover or automatic replay.
     """
     import sqlite3
+    # Every probe includes an authenticated channels.list call (one general
+    # quota unit). The independently established status-probe cost is additional.
+    # Reject under-reservation before claiming a session or making any request.
+    if type(general_units) is not int or general_units < 1:
+        raise ValueError('channel verification requires general quota')
     args = dict(expected_channel=expected_channel, media_sha256=media_sha256,
                 metadata_sha256=metadata_sha256, total=total, session_url=session_url)
     if prepare_status_probe(conn, **args) is None:
