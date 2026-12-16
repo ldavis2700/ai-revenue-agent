@@ -756,12 +756,13 @@ def reserve_upload_start(conn, *, channel: str, media_sha256: str,
 def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
                                  media_sha256: str, metadata_sha256: str,
                                  total: int, attempt_id: str, status: int,
-                                 locations) -> bool:
+                                 locations, private_directory=None) -> bool:
     """Commit hash-only session binding for the exact reserved start intent.
 
     Only a single valid Location from a successful provider response is
     accepted. Caller independently verifies OAuth ownership and retains the
-    session URI in private secure storage before invoking this helper.
+    session URI in private secure storage before invoking this helper, or pass
+    an existing private_directory to retain it under the same DB write lock.
     Ambiguous outcomes leave the original intent fenced; no retry is granted.
     No network calls, credentials, publication or secret URI storage here.
     """
@@ -789,6 +790,19 @@ def bind_reserved_start_response(conn, *, channel: str, observed_channel: str,
         bind_upload_session(conn, expected_channel=channel, observed_channel=observed_channel,
                             media_sha256=media_sha256, metadata_sha256=metadata_sha256,
                             total=total, session_url=session_url)
+        if private_directory is not None:
+            import hashlib
+            digest = hashlib.sha256(session_url.encode('ascii')).hexdigest()
+            try:
+                retained = retain_private_session(private_directory, session_url)
+            except ValueError:
+                # An existing file might be from an interrupted write. Do not
+                # silently accept it or replay the POST; reconcile explicitly.
+                conn.rollback()
+                return False
+            if retained != digest or load_private_session(private_directory, digest) != session_url:
+                conn.rollback()
+                return False
         conn.commit()
         return True
     except (sqlite3.Error, ValueError):
