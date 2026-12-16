@@ -933,4 +933,68 @@ class RetainedStartRecoveryTests(unittest.TestCase):
                 self.assertFalse(reserve_upload_start(conn, **intent))
                 self.assertEqual((private/digest).read_text(),url+'changed')
 
+
+class GuardedStartTests(unittest.TestCase):
+    def test_quota_ownership_and_durable_intent(self):
+        import sqlite3, tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import prepare_upload_metadata, prepare_guarded_upload_start
+        metadata = dict(title='Test', description='Original example', category_id='27',
+                        privacy='private', made_for_kids=False, realistic_synthetic_media=False,
+                        paid_placement=False, notify_subscribers=False)
+        _, _, digest = prepare_upload_metadata(**metadata)
+        args = dict(metadata, project_id='project-a', attempt_id='start-a',
+                    general_limit=4, upload_limit=3, access_token='synthetic-token',
+                    expected_channel='UC'+'a'*22, media_sha256='a'*64,
+                    reviewed_metadata_sha256=digest, total=1234)
+        with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp)/'private.sqlite') as conn:
+            with patch('youtube_resume.check_authenticated_channel', return_value=args['expected_channel']) as own:
+                with self.assertRaises(ValueError):
+                    prepare_guarded_upload_start(conn, **dict(args, title='Changed'))
+                own.assert_not_called()
+                self.assertIsNone(prepare_guarded_upload_start(conn, **dict(args, upload_limit=0, project_id='empty')))
+                own.assert_not_called()
+                result = prepare_guarded_upload_start(conn, **args)
+                self.assertIsNotNone(result)
+                day, request = result
+                self.assertEqual(request[0], 'POST')
+                own.assert_called_once_with(access_token='synthetic-token', expected_channel=args['expected_channel'])
+                self.assertEqual(conn.execute('SELECT general_units,upload_units FROM youtube_quota_attempts WHERE project_id=?', ('project-a',)).fetchone(), (1,1))
+                self.assertEqual(conn.execute('SELECT attempt_id FROM youtube_upload_start_intents').fetchone(), ('start-a',))
+                self.assertIsNone(prepare_guarded_upload_start(conn, **args))
+                self.assertEqual(own.call_count, 1)
+                self.assertIsNone(prepare_guarded_upload_start(conn, **dict(args, attempt_id='start-b')))
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0],1)
+                self.assertFalse(any('synthetic-token' in line for line in conn.iterdump()))
+            with patch('youtube_resume.check_authenticated_channel', return_value='UC'+'z'*22):
+                self.assertIsNone(prepare_guarded_upload_start(conn, **dict(args, attempt_id='start-c',media_sha256='c'*64)))
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0],1)
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_quota_attempts WHERE project_id=?', ('project-a',)).fetchone()[0],3)
+            with patch('youtube_resume.check_authenticated_channel') as own:
+                self.assertIsNone(prepare_guarded_upload_start(conn, **dict(args, attempt_id='start-d',media_sha256='d'*64)))
+                own.assert_not_called()
+
+    def test_ephemeral_and_midnight_fail_closed(self):
+        import sqlite3, tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import prepare_upload_metadata, prepare_guarded_upload_start
+        metadata = dict(title='Test', description='', category_id='27', privacy='private',
+                        made_for_kids=False, realistic_synthetic_media=False,
+                        paid_placement=False, notify_subscribers=False)
+        _, _, digest = prepare_upload_metadata(**metadata)
+        args = dict(metadata, project_id='project-b', attempt_id='start-a',
+                    general_limit=2, upload_limit=2, access_token='synthetic-token',
+                    expected_channel='UC'+'a'*22, media_sha256='a'*64,
+                    reviewed_metadata_sha256=digest,total=1)
+        with sqlite3.connect(':memory:') as conn, patch('youtube_resume.check_authenticated_channel') as own:
+            self.assertIsNone(prepare_guarded_upload_start(conn, **args))
+            own.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp)/'db.sqlite') as conn:
+            with patch('youtube_resume._pacific_quota_day', side_effect=['2026-12-16','2026-12-17','2026-12-17','2026-12-17','2026-12-17']), patch('youtube_resume.check_authenticated_channel') as own:
+                self.assertIsNone(prepare_guarded_upload_start(conn, **args))
+                own.assert_not_called()
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_quota_attempts').fetchone()[0],1)
+
 if __name__ == '__main__': unittest.main()
