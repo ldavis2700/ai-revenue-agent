@@ -416,7 +416,7 @@ def prepare_status_probe(conn, *, expected_channel: str, media_sha256: str,
 
 def execute_status_probe(conn, *, access_token: str, expected_channel: str,
                          media_sha256: str, metadata_sha256: str, total: int,
-                         session_url: str) -> UploadDecision:
+                         session_url: str, _reserved_day: str | None = None) -> UploadDecision:
     """Probe an existing committed session without sending video bytes.
 
     Caller must have authorized OAuth, securely retrieved the secret session
@@ -428,12 +428,16 @@ def execute_status_probe(conn, *, access_token: str, expected_channel: str,
                 metadata_sha256=metadata_sha256, total=total, session_url=session_url)
     if prepare_status_probe(conn, **args) is None:
         return UploadDecision('reconcile')
+    if _reserved_day is not None and _pacific_quota_day() != _reserved_day:
+        return UploadDecision('reconcile')
     if check_authenticated_channel(access_token=access_token,
                                    expected_channel=expected_channel) != 'matched_expected_channel':
         return UploadDecision('blocked_channel_verification')
     # Recheck after the external ownership read in case a receipt appeared.
     request = prepare_status_probe(conn, **args)
     if request is None:
+        return UploadDecision('reconcile')
+    if _reserved_day is not None and _pacific_quota_day() != _reserved_day:
         return UploadDecision('reconcile')
     decision = _send_status_probe(access_token, total, request)
     # A concurrent receipt/binding change invalidates even a successful probe.
@@ -617,7 +621,8 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
                 upload_units=upload_units, general_limit=general_limit,
                 upload_limit=upload_limit)
                 and _pacific_quota_day() == day):
-            result = execute_status_probe(conn, access_token=access_token, **args)
+            result = execute_status_probe(conn, access_token=access_token,
+                                          _reserved_day=day, **args)
     finally:
         # Never clear a different worker's claim; never refund quota.
         try:
