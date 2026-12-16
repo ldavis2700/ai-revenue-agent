@@ -7,6 +7,7 @@ This is decision support, not a score predictor or a debt-collection service.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -35,7 +36,7 @@ def triage(report: dict) -> dict:
                 findings.append({"item": label, "priority": "high",
                     "action": "Review high individual-card utilization and consider an affordable balance reduction; no automatic payment.",
                     "reason": "high_individual_utilization"})
-        if "charge" in status or account.get("charge_off") is True:
+        if re.search(r"\bcharg(?:e|ed)[\s_-]+off\b", status) or account.get("charge_off") is True:
             findings.append({"item": label, "priority": "review",
                 "action": "Check charge-off reporting dates, ownership and balances against documentary evidence; dispute only verified inaccuracies with approval.",
                 "reason": "charge_off_review"})
