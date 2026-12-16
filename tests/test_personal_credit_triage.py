@@ -22,6 +22,15 @@ class CreditTriageTests(unittest.TestCase):
         self.assertNotIn("123456", text)
         self.assertIn("collection_verification", text)
 
+    def test_charge_off_status_requires_explicit_wording(self):
+        for status in ("Discharged", "Service charge"):
+            with self.subTest(status=status):
+                self.assertFalse(triage({"accounts": [{"status": status}]})["findings"])
+        for status in ("Charged off", "CHARGE-OFF", "Closed: charged_off"):
+            with self.subTest(status=status):
+                findings = triage({"accounts": [{"status": status}]})["findings"]
+                self.assertEqual([item["reason"] for item in findings], ["charge_off_review"])
+
     def test_missing_limit_is_not_utilization(self):
         output = triage({"accounts": [{"balance": 200, "credit_limit": None}]})
         self.assertFalse(output["findings"])
