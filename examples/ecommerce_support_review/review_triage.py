@@ -24,6 +24,7 @@ _URGENT = re.compile(
     r"overheat(?:ing|ed|s)?|burn(?:s|ed|ing)?)\b",
     re.IGNORECASE,
 )
+_OPT_OUT = re.compile(r"\b(unsubscribe|stop (?:contacting|emailing|messaging) me|do not contact me|don't contact me)\b", re.IGNORECASE)
 _DRAFTS = {
     "billing": "Thanks for contacting us about a billing concern. A team member will review the details and respond through the approved support channel.",
     "refund": "Thanks for reaching out about a return or refund. Our team will review the request against the applicable policy before replying.",
@@ -47,7 +48,10 @@ def triage(ticket: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(source_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", source_id):
         raise ValueError("A safe opaque ticket id is required")
     folded = text.casefold()
-    topic = next((name for name, keywords in _TOPICS if any(word in folded for word in keywords)), "other")
+    topics = [name for name, keywords in _TOPICS if any(word in folded for word in keywords)]
+    opt_out = bool(_OPT_OUT.search(text))
+    ambiguous = len(topics) != 1
+    topic = topics[0] if not ambiguous else "other"
     urgent = bool(_URGENT.search(text))
     match = _ORDER.search(text)
     order_ref = ("***" + match.group(1)[-4:]) if match else None
@@ -61,8 +65,10 @@ def triage(ticket: dict[str, Any]) -> dict[str, Any]:
         "language_hint": language,
         "sentiment_hint": "not_inferred_offline",
         "order_reference_masked": order_ref,
-        "internal_queue": "billing_review" if topic == "billing" else "support_review",
-        "draft_for_review": _DRAFTS[topic],
+        "internal_queue": "routing_review" if ambiguous or opt_out else ("billing_review" if topic == "billing" else "support_review"),
+        "draft_for_review": "" if opt_out else _DRAFTS[topic],
+        "opt_out_hint": opt_out,
+        "ambiguous_topic_hint": ambiguous,
         "human_approval_required": True,
         "customer_send_enabled": False,
         "status": "internal_draft_only",

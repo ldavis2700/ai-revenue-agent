@@ -111,4 +111,48 @@ class WeeklyTests(unittest.TestCase):
   self.assertEqual(self.db.execute('SELECT active FROM slots WHERE id=?',(f'{self.week}-17',)).fetchone()[0],0)
   self.assertEqual(w.init(self.db,self.week)['planned_slots'],11)
 
+
+ def test_expanded_week_is_opt_in_and_persistent(self):
+  week='2026-11-23'
+  result=w.init(self.db,week,10)
+  self.assertEqual(result['target'],70)
+  self.assertEqual(result['planned_slots'],70)
+  self.assertEqual(w.init(self.db,week)['target'],70)
+  self.assertEqual(w.status(self.db,week)['target'],70)
+  self.assertEqual(w.status(self.db,self.week)['target'],10)
+  with self.assertRaises(ValueError):w.init(self.db,week,3)
+  self.assertEqual(w.status(self.db,week)['planned'],70)
+  dates=[r['due_at'][:10] for r in w.slots(week,70)]
+  self.assertEqual(len(set(dates)),7)
+  self.assertTrue(all(dates.count(d)==10 for d in set(dates)))
+  self.assertEqual(len({r['due_at'] for r in w.slots(week,70)}),70)
+
+ def test_capacity_steps_and_invalid_values(self):
+  for value in (0,11,True,2.5,'2'):
+   with self.assertRaises(ValueError):w.init(self.db,'2026-11-23',value)
+  self.assertEqual(w.status(self.db,'2026-11-23')['planned'],0)
+  self.assertEqual(w.init(self.db,'2026-11-23',3)['target'],21)
+  self.assertEqual(w.init(self.db,'2026-11-23')['planned_slots'],21)
+
+ def test_expanded_assignment_requires_exact_unique_concepts(self):
+  week='2026-11-23'
+  w.init(self.db,week,3)
+  w.record_monthly_genre(self.db,'2026-11',self.month,self.now)
+  ideas=[f'Original capacity-admitted business tutorial for distinct issue {i:02}' for i in range(21)]
+  with self.assertRaises(ValueError):w.assign(self.db,week,{**self.brief,'concepts':ideas[:-1]})
+  with self.assertRaises(ValueError):w.assign(self.db,week,{**self.brief,'concepts':ideas[:-1]+[ideas[0]]})
+  self.assertEqual(w.assign(self.db,week,{**self.brief,'concepts':ideas})['assigned'],21)
+  self.assertEqual(w.status(self.db,week)['concepts_assigned'],21)
+  self.assertEqual(w.due(self.db,self.now),[])
+
+ def test_old_database_migrates_without_changing_week(self):
+  path=Path(self.t.name)/'legacy.db'
+  with sqlite3.connect(path) as old:
+   old.execute('CREATE TABLE weeks (week TEXT PRIMARY KEY, genre TEXT, evidence TEXT, channel TEXT NOT NULL)')
+   old.execute('INSERT INTO weeks(week,channel) VALUES (?,?)',(self.week,w.CHANNEL))
+  with w.connect(path) as migrated:
+   self.assertEqual(w.init(migrated,self.week)['target'],10)
+   with self.assertRaises(ValueError):w.init(migrated,self.week,10)
+   self.assertEqual(w.status(migrated,self.week)['planned'],10)
+
 if __name__=='__main__':unittest.main()

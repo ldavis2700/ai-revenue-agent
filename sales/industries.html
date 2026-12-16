@@ -54,5 +54,19 @@
   </section>
   <footer><a href="/">AI Customer Response System</a> · <a href="/partners">Partners</a> · <a href="/privacy">Privacy</a> · RMC Family Enterprises LLC</footer>
 </main>
+<script>
+// Preserve the exact published partner referral across industry selection; never forward arbitrary query data.
+function preservePartnerCampaign(inbound, links) {
+  const tags = [['utm_source','partner'], ['utm_medium','referral'], ['utm_campaign','partner-program']];
+  if (!tags.every(([key, value]) => inbound.getAll(key).length === 1 && inbound.get(key) === value)) return;
+  const query = new URLSearchParams(tags).toString();
+  for (const link of links) {
+    const original = link.getAttribute('href');
+    if (original === '/home-services') link.href = '/home-services?' + query;
+    else if (original && original.startsWith('/?utm_source=industries&')) link.href = '/?' + query;
+  }
+}
+preservePartnerCampaign(new URLSearchParams(window.location.search), document.querySelectorAll('a.cta'));
+</script>
 </body>
 </html>
