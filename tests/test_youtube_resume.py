@@ -1079,4 +1079,45 @@ class ReviewedChunkTests(unittest.TestCase):
                 prepare_reviewed_upload_chunk('missing',media_sha256='a'*64,total=10,
                     decision=UploadDecision('resume',0),chunk_size=size)
 
+class ReservedReceiptTests(unittest.TestCase):
+    def test_receipt_reads_reserve_two_units_and_refuse_replay(self):
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import (reconcile_reserved_recorded_upload,
+                                    bind_upload_session, record_upload_receipt)
+        channel, media, metadata = 'UC'+'a'*22, 'a'*64, 'b'*64
+        session = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        with tempfile.TemporaryDirectory() as directory, closing(sqlite3.connect(Path(directory)/'quota.sqlite')) as db:
+            bind_upload_session(db, expected_channel=channel, observed_channel=channel,
+                                media_sha256=media, metadata_sha256=metadata, total=100,
+                                session_url=session)
+            record_upload_receipt(db, channel=channel, media_sha256=media,
+                                  metadata_sha256=metadata, session_url=session,
+                                  video_id='abcDEF_123-', observed_channel=channel)
+            db.commit()
+            args = dict(project_id='project-a', general_limit=4, upload_limit=0,
+                        access_token='fictional-token', expected_channel=channel,
+                        media_sha256=media, metadata_sha256=metadata)
+            with patch('youtube_resume._pacific_quota_day', return_value='2026-12-16') as day, \
+                 patch('youtube_resume.check_authenticated_channel', return_value='matched_expected_channel') as owner, \
+                 patch('youtube_resume.check_authenticated_video', return_value='processed_nonpublic') as video:
+                self.assertEqual(reconcile_reserved_recorded_upload(db, attempt_id='first', **args), 'processed_nonpublic')
+                self.assertEqual(reconcile_reserved_recorded_upload(db, attempt_id='first', **args), 'reconcile')
+                owner.assert_called_once()
+                video.assert_called_once()
+                # Rollover between ownership and video GET prevents the second read.
+                def rollover(**kwargs):
+                    day.return_value = '2026-12-17'
+                    return 'matched_expected_channel'
+                owner.side_effect = rollover
+                self.assertEqual(reconcile_reserved_recorded_upload(db, attempt_id='second', **args), 'reconcile')
+                video.assert_called_once()
+                day.return_value = '2026-12-16'
+                self.assertEqual(reconcile_reserved_recorded_upload(db, attempt_id='third', **args), 'reconcile')
+                self.assertEqual(owner.call_count, 2)
+                self.assertEqual(db.execute('SELECT sum(general_units),sum(upload_units) FROM youtube_quota_attempts').fetchone(), (4,0))
+
 if __name__ == '__main__': unittest.main()
