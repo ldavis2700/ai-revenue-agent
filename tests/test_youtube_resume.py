@@ -592,4 +592,36 @@ class ResumeTests(unittest.TestCase):
             transport.assert_not_called()
         db.close()
 
+    def test_guarded_probe_stops_after_midnight_ownership_read(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import bind_upload_session, execute_reserved_status_probe
+        channel = 'UC' + 'a'*22
+        binding = dict(expected_channel=channel, media_sha256='a'*64,
+                       metadata_sha256='b'*64, total=123,
+                       session_url='https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional')
+        with tempfile.TemporaryDirectory() as directory:
+            db = sqlite3.connect(Path(directory) / 'probe.sqlite')
+            bind_upload_session(db, observed_channel=channel, **binding)
+            db.commit()
+            day = ['2026-12-15']
+            def ownership(**unused):
+                day[0] = '2026-12-16'
+                return 'matched_expected_channel'
+            with patch('youtube_resume._pacific_quota_day', side_effect=lambda: day[0]), \
+                    patch('youtube_resume.check_authenticated_channel', side_effect=ownership) as check, \
+                    patch('youtube_resume._send_status_probe') as transport:
+                self.assertEqual(execute_reserved_status_probe(db,
+                    project_id='project-a', attempt_id='midnight', general_units=2,
+                    upload_units=1, general_limit=2, upload_limit=1,
+                    access_token='fictional-token', **binding), UploadDecision('reconcile'))
+                check.assert_called_once()
+                transport.assert_not_called()
+                self.assertEqual(db.execute('SELECT quota_day FROM youtube_quota_attempts').fetchall(),
+                                 [('2026-12-15',)])
+                self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone()[0], 0)
+            db.close()
+
 if __name__ == '__main__': unittest.main()
