@@ -266,7 +266,12 @@ def run(path, *, fetcher=fetch, clock=time.time):
             stamp = clock()
             # Durable claim prevents overlapping runs and hot retries after a crash.
             db.execute('BEGIN IMMEDIATE')
-            old = db.execute('SELECT next_due,failures,succeeded_at,digest FROM public_research_sources WHERE source_id=?', (source_id,)).fetchone()
+            old = db.execute('SELECT next_due,failures,succeeded_at,digest,url,topic FROM public_research_sources WHERE source_id=?', (source_id,)).fetchone()
+            if old and (old[4], old[5]) != (url, topic):
+                db.commit()
+                results.append({'source': source_id, 'status': 'unavailable',
+                                'failure_code': 'source_identity_requires_new_id'})
+                continue
             if old and stamp < old[0]:
                 db.commit()
                 continue
@@ -327,21 +332,33 @@ def run(path, *, fetcher=fetch, clock=time.time):
             'meaning': 'Discovery signals only; no verified customer demand or profitability.'}
 
 
+def active_source_scope():
+    """One snapshot of configured source identities; preserve retired evidence."""
+    configured = tuple(sources())
+    if not configured or len({row[0] for row in configured}) != len(configured):
+        return '0', ()
+    slots = ','.join('(?,?,?)' for _ in configured)
+    return '(s.source_id,s.url,s.topic) IN (' + slots + ')', tuple(
+        value for row in configured for value in row)
+
+
 def summary(db, clock=time.time):
+    scope, params = active_source_scope()
+    now = clock()
     try:
-        rows = db.execute('SELECT source_id,status,succeeded_at FROM public_research_sources').fetchall()
-        total = db.execute('SELECT COUNT(*) FROM public_research_items').fetchone()[0]
+        rows = db.execute('SELECT s.source_id,s.status,s.succeeded_at FROM public_research_sources s WHERE ' + scope, params).fetchall()
+        total = db.execute('SELECT COUNT(*) FROM public_research_items i JOIN public_research_sources s USING(source_id) WHERE ' + scope, params).fetchone()[0]
     except sqlite3.OperationalError:
         return {'sources_checked': 0, 'fresh_sources': 0, 'items': 0, 'status': 'not_started'}
     try:
         failure_rows = db.execute('''SELECT f.source_id, f.failure_code FROM public_research_failures f
             JOIN public_research_sources s USING (source_id)
-            WHERE s.status='unavailable' ORDER BY f.source_id LIMIT 10''').fetchall()
+            WHERE s.status='unavailable' AND (''' + scope + ') ORDER BY f.source_id LIMIT 10', params).fetchall()
     except sqlite3.OperationalError:
         failure_rows = []
     return {'sources_checked': len(rows), 'fresh_sources': sum(
         row[1] in ('changed', 'unchanged') and row[2] is not None
-        and 0 <= clock()-row[2] < 2*REFRESH_SECONDS for row in rows),
+        and 0 <= now-row[2] < 2*REFRESH_SECONDS for row in rows),
         'unavailable_sources': sum(row[1] == 'unavailable' for row in rows),
         'items': total, 'status': 'discovery_only',
         'unavailable_details': [{'source': source, 'code': code}
@@ -356,13 +373,15 @@ def review_queue(db, candidates, clock=time.time):
     permission to execute. Titles remain untrusted data for the reviewing agent.
     """
     now = clock()
+    scope, params = active_source_scope()
     try:
         rows = db.execute('''SELECT i.url,i.title,i.publisher_date,s.topic
             FROM public_research_items i JOIN public_research_sources s USING(source_id)
             WHERE s.status IN ('changed','unchanged')
               AND s.succeeded_at BETWEEN ? AND ? AND i.last_seen_at=s.succeeded_at
+              AND (''' + scope + ''')
             ORDER BY i.discovered_at DESC,i.url LIMIT 150''',
-            (now-2*REFRESH_SECONDS, now)).fetchall()
+            (now-2*REFRESH_SECONDS, now) + params).fetchall()
     except sqlite3.OperationalError:
         rows = []
     ignored = {'ai','the','and','for','service','services','business','paid','original'}
