@@ -8,6 +8,7 @@ class UploadDecision:
     action: str
     offset: Optional[int] = None
     video_id: Optional[str] = None
+    retry_after_seconds: Optional[int] = None
 
 
 def interpret_status(status: int, total: int, range_header: Optional[str] = None,
@@ -477,6 +478,26 @@ def execute_status_probe(conn, *, access_token: str, expected_channel: str,
     return decision if prepare_status_probe(conn, **args) == request else UploadDecision('reconcile')
 
 
+def _retry_after_seconds(values, *, now=None):
+    """Parse one Retry-After delta or HTTP-date; reject ambiguous guidance."""
+    from datetime import datetime, timezone
+    from email.utils import parsedate_to_datetime
+    import math
+    if len(values) != 1 or not isinstance(values[0], str):
+        raise ValueError('ambiguous retry guidance')
+    value = values[0].strip()
+    if re.fullmatch(r'[0-9]{1,10}', value):
+        return int(value)
+    try:
+        date = parsedate_to_datetime(value)
+        if date is None or date.tzinfo is None:
+            raise ValueError('invalid retry guidance')
+        current = now if now is not None else datetime.now(timezone.utc)
+        return max(0, math.ceil((date - current).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError('invalid retry guidance') from None
+
+
 def _send_status_probe(access_token, total, request):
     """Internal transport; caller validates binding before and after IO."""
     import http.client
@@ -509,7 +530,13 @@ def _send_status_probe(access_token, total, request):
             # A redirect or replacement session is never followed automatically.
             if any(k.lower() == 'location' for k, _ in response.getheaders()):
                 return UploadDecision('reconcile')
-            return interpret_status(status, total, ranges[0] if ranges else None)
+            decision = interpret_status(status, total, ranges[0] if ranges else None)
+            retry = [v for k, v in response.getheaders() if k.lower() == 'retry-after']
+            if retry and decision.action == 'resume':
+                # Re-probe after the requested delay; never replay a PUT.
+                return UploadDecision('backoff_then_probe',
+                                      retry_after_seconds=_retry_after_seconds(retry))
+            return decision
         if status in (200, 201):
             # A completion receipt must not also announce a replacement
             # session or a partial byte range. Reconcile contradictory replies
@@ -524,7 +551,13 @@ def _send_status_probe(access_token, total, request):
             if not isinstance(payload, dict) or 'error' in payload:
                 return UploadDecision('reconcile')
             return interpret_status(status, total, video_id=payload.get('id'))
-        return interpret_status(status, total)
+        decision = interpret_status(status, total)
+        if decision.action == 'backoff_then_probe':
+            retry = [v for k, v in response.getheaders() if k.lower() == 'retry-after']
+            if retry:
+                return UploadDecision('backoff_then_probe',
+                                      retry_after_seconds=_retry_after_seconds(retry))
+        return decision
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         return UploadDecision('reconcile')
     finally:
