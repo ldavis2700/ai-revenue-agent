@@ -918,7 +918,8 @@ def load_private_session(directory, session_sha256: str, *, sync: bool = False) 
         raise ValueError('private session recovery requires reconciliation') from None
 
 
-def verify_reviewed_media(media_path, *, media_sha256: str, total: int) -> None:
+def _read_reviewed_media(media_path, *, media_sha256: str, total: int,
+                         offset: int = 0, length: int = 0) -> bytes:
     """Check the actual regular file before any upload quota or network use.
 
     Bounded streaming avoids buffering a video in memory. No symlinks, devices
@@ -933,6 +934,11 @@ def verify_reviewed_media(media_path, *, media_sha256: str, total: int) -> None:
             or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
             or type(total) is not int or not 0 < total <= 2**63 - 1):
         raise ValueError('invalid reviewed media identity')
+    if (type(offset) is not int or type(length) is not int
+            or not 0 <= offset <= total or not 0 <= length <= 4 * 1024 * 1024
+            or offset + length > total):
+        raise ValueError('invalid reviewed media range')
+    selected = bytearray()
     try:
         fd = os.open(media_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
@@ -946,6 +952,11 @@ def verify_reviewed_media(media_path, *, media_sha256: str, total: int) -> None:
                 if not chunk:
                     raise ValueError('reviewed media truncated')
                 digest.update(chunk)
+                pos = total - remaining
+                left = max(pos, offset)
+                right = min(pos + len(chunk), offset + length)
+                if left < right:
+                    selected.extend(chunk[left - pos:right - pos])
                 remaining -= len(chunk)
             after = os.fstat(fd)
             if (os.read(fd, 1) or
@@ -957,6 +968,40 @@ def verify_reviewed_media(media_path, *, media_sha256: str, total: int) -> None:
             os.close(fd)
     except (OSError, TypeError, AttributeError, ValueError):
         raise ValueError('reviewed media could not be verified') from None
+    if len(selected) != length:
+        raise ValueError('reviewed media range mismatch')
+    return bytes(selected)
+
+
+
+def verify_reviewed_media(media_path, *, media_sha256: str, total: int) -> None:
+    """Verify the complete file without retaining payload bytes."""
+    _read_reviewed_media(media_path, media_sha256=media_sha256, total=total)
+
+
+def prepare_reviewed_upload_chunk(media_path, *, media_sha256: str, total: int,
+                                  decision: UploadDecision, chunk_size: int = 1024 * 1024):
+    """Return immutable verified payload and exact headers for a provider offset.
+
+    No network or authorization. Caller must independently authenticate and
+    reconcile the bound session, use a fresh provider probe, and send these
+    exact bytes without reopening the path or automatically retrying a PUT.
+    Full-file hashing per chunk favors integrity over throughput; bound chunk
+    memory to 4 MiB and benchmark before production use.
+    """
+    if (not isinstance(decision, UploadDecision) or decision.action != 'resume'
+            or type(total) is not int or total <= 0
+            or type(decision.offset) is not int or not 0 <= decision.offset < total
+            or decision.video_id is not None
+            or type(chunk_size) is not int or not 256 * 1024 <= chunk_size <= 4 * 1024 * 1024
+            or chunk_size % (256 * 1024)):
+        raise ValueError('invalid reviewed upload chunk')
+    start = decision.offset
+    length = min(chunk_size, total - start)
+    body = _read_reviewed_media(media_path, media_sha256=media_sha256, total=total,
+                                offset=start, length=length)
+    return {'Content-Type': 'video/mp4', 'Content-Length': str(length),
+            'Content-Range': f'bytes {start}-{start + length - 1}/{total}'}, body
 
 
 def prepare_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
