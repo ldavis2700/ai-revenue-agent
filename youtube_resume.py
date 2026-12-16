@@ -511,6 +511,11 @@ def _send_status_probe(access_token, total, request):
                 return UploadDecision('reconcile')
             return interpret_status(status, total, ranges[0] if ranges else None)
         if status in (200, 201):
+            # A completion receipt must not also announce a replacement
+            # session or a partial byte range. Reconcile contradictory replies
+            # rather than recording an ambiguous video ID.
+            if any(k.lower() in ('location', 'range') for k, _ in response.getheaders()):
+                return UploadDecision('reconcile')
             raw = response.read(65537)
             if len(raw) > 65536:
                 return UploadDecision('reconcile')
