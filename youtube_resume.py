@@ -707,3 +707,47 @@ def prepare_resumable_start_request(*, reviewed_metadata_sha256: str, total: int
                           'Content-Length': str(len(body)),
                           'X-Upload-Content-Length': str(total),
                           'X-Upload-Content-Type': 'video/mp4'}, body)
+
+
+def reserve_upload_start(conn, *, channel: str, media_sha256: str,
+                         metadata_sha256: str, total: int, attempt_id: str) -> bool:
+    """Persist one irreversible local start intent before any resumable POST.
+
+    This is not authorization or a quota reservation. Caller must verify real
+    media/review bytes, credential ownership, quota and exclusive execution.
+    A crash or ambiguous response leaves this intent in place for reconciliation;
+    a repeat call never authorizes another POST, even with a different attempt.
+    Store no token or session URI here. Use the same private durable DB everywhere.
+    """
+    import sqlite3
+    if (not isinstance(channel, str) or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', channel)
+            or not isinstance(media_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(metadata_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)
+            or not isinstance(attempt_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', attempt_id)
+            or type(total) is not int or not 0 < total <= 2**63 - 1):
+        raise ValueError('invalid upload start intent')
+    if conn.in_transaction:
+        return False
+    try:
+        if not any(row[1] == 'main' and row[2] for row in conn.execute('PRAGMA database_list')):
+            return False
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("""CREATE TABLE IF NOT EXISTS youtube_upload_start_intents (
+            channel TEXT NOT NULL, media_sha256 TEXT NOT NULL,
+            metadata_sha256 TEXT NOT NULL, total INTEGER NOT NULL,
+            attempt_id TEXT NOT NULL UNIQUE, PRIMARY KEY(channel, media_sha256)
+        )""")
+        for table in ('youtube_upload_bindings', 'youtube_upload_receipts'):
+            exists = conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone()
+            if exists and conn.execute(f'SELECT 1 FROM {table} WHERE channel=? AND media_sha256=? LIMIT 1',
+                                       (channel, media_sha256)).fetchone():
+                conn.rollback()
+                return False
+        inserted = conn.execute("""INSERT INTO youtube_upload_start_intents VALUES (?,?,?,?,?)
+            ON CONFLICT DO NOTHING""", (channel, media_sha256, metadata_sha256, total, attempt_id)).rowcount
+        conn.commit()
+        return inserted == 1
+    except sqlite3.Error:
+        if conn.in_transaction:
+            conn.rollback()
+        return False
