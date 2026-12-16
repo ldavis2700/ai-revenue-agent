@@ -951,7 +951,7 @@ def prepare_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
     if _pacific_quota_day() != day:
         return None
     if check_authenticated_channel(access_token=access_token,
-            expected_channel=expected_channel) != expected_channel:
+            expected_channel=expected_channel) != 'matched_expected_channel':
         return None
     if _pacific_quota_day() != day:
         return None
