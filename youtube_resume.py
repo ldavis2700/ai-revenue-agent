@@ -318,7 +318,8 @@ def check_authenticated_video(*, access_token: str, expected_id: str,
 
 
 def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
-                              media_sha256: str, metadata_sha256: str) -> str:
+                              media_sha256: str, metadata_sha256: str,
+                              _reserved_day: str | None = None) -> str:
     """Read a previously recorded upload using the same owner credential.
 
     Never creates or changes a binding, starts an upload, or marks publication.
@@ -354,20 +355,51 @@ def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
         return rows[0][1]
 
     video_id = committed_receipt()
-    if video_id is None:
+    if video_id is None or (_reserved_day is not None and _pacific_quota_day() != _reserved_day):
         return 'reconcile'
     if check_authenticated_channel(access_token=access_token,
                                    expected_channel=expected_channel) != 'matched_expected_channel':
         return 'blocked_channel_verification'
     # Ownership verification takes place outside the database. Refuse to use
     # a receipt that was changed or became uncommitted during that request.
-    if committed_receipt() != video_id:
+    if (committed_receipt() != video_id
+            or (_reserved_day is not None and _pacific_quota_day() != _reserved_day)):
         return 'reconcile'
     result = check_authenticated_video(access_token=access_token,
                                        expected_id=video_id,
                                        expected_channel=expected_channel)
     # The provider result must still refer to the committed receipt.
     return result if committed_receipt() == video_id else 'reconcile'
+
+
+def reconcile_reserved_recorded_upload(conn, *, project_id: str, attempt_id: str,
+                                       general_limit: int, upload_limit: int,
+                                       access_token: str, expected_channel: str,
+                                       media_sha256: str, metadata_sha256: str) -> str:
+    """Conservatively reserve two general units for channel and video reads.
+
+    The operator independently verifies the OAuth quota project and available
+    allowance. Use the shared durable DB. No upload, receipt mutation, or
+    publication occurs. Duplicate attempts and rollover fail closed.
+    """
+    if (not isinstance(expected_channel, str)
+            or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', expected_channel)
+            or not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or not isinstance(metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)
+            or not isinstance(access_token, str) or not access_token.strip()):
+        raise ValueError('invalid reserved receipt reconciliation identity')
+    day = _pacific_quota_day()
+    if not reserve_reconciliation_quota(conn, project_id=project_id,
+            attempt_id=attempt_id, general_units=2, upload_units=0,
+            general_limit=general_limit, upload_limit=upload_limit):
+        return 'reconcile'
+    if _pacific_quota_day() != day:
+        return 'reconcile'
+    return reconcile_recorded_upload(conn, access_token=access_token,
+            expected_channel=expected_channel, media_sha256=media_sha256,
+            metadata_sha256=metadata_sha256, _reserved_day=day)
 
 
 def prepare_status_probe(conn, *, expected_channel: str, media_sha256: str,
