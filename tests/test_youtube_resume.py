@@ -624,4 +624,43 @@ class ResumeTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone()[0], 0)
             db.close()
 
+class MetadataTests(unittest.TestCase):
+    def test_all_explicit_review_combinations(self):
+        import json, itertools
+        from youtube_resume import prepare_upload_metadata
+        hashes = set()
+        for privacy, kids, synthetic, paid, notify in itertools.product(
+                ('private', 'unlisted', 'public'), *[(False, True)]*4):
+            args = dict(title='Test', description='Original example', category_id='27',
+                        privacy=privacy, made_for_kids=kids,
+                        realistic_synthetic_media=synthetic, paid_placement=paid,
+                        notify_subscribers=notify)
+            raw, query, digest = prepare_upload_metadata(**args)
+            body = json.loads(raw)
+            self.assertEqual(body['status'], dict(privacyStatus=privacy,
+                selfDeclaredMadeForKids=kids, containsSyntheticMedia=synthetic))
+            self.assertIs(body['paidProductPlacementDetails']['hasPaidProductPlacement'], paid)
+            self.assertEqual(query['notifySubscribers'], str(notify).lower())
+            self.assertEqual(prepare_upload_metadata(**args), (raw, query, digest))
+            hashes.add(digest)
+        self.assertEqual(len(hashes), 48)
+
+    def test_unknown_and_invalid_decisions_fail_closed(self):
+        from youtube_resume import prepare_upload_metadata
+        args = dict(title='Test', description='Original example', category_id='27',
+                    privacy='private', made_for_kids=False, realistic_synthetic_media=False,
+                    paid_placement=False, notify_subscribers=False)
+        for key in ('made_for_kids','realistic_synthetic_media','paid_placement','notify_subscribers'):
+            for value in (None, 0, 'false', 1):
+                with self.assertRaises(ValueError):
+                    prepare_upload_metadata(**dict(args, **{key:value}))
+            incomplete = dict(args); del incomplete[key]
+            with self.assertRaises(TypeError): prepare_upload_metadata(**incomplete)
+        for changes in (dict(privacy=None),dict(privacy='scheduled'),dict(title=' '),
+                        dict(title='x'*101),dict(title='bad\nline'),dict(category_id='0'),
+                        dict(description='é'*2501),dict(description='<tag>'),
+                        dict(description='bad\x00text'),dict(description='\ud800')):
+            with self.assertRaises(ValueError): prepare_upload_metadata(**dict(args, **changes))
+
+
 if __name__ == '__main__': unittest.main()
