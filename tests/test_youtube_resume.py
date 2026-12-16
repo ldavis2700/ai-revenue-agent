@@ -663,4 +663,39 @@ class MetadataTests(unittest.TestCase):
             with self.assertRaises(ValueError): prepare_upload_metadata(**dict(args, **changes))
 
 
+
+class StartRequestTests(unittest.TestCase):
+    def test_exact_reviewed_request(self):
+        from urllib.parse import urlsplit, parse_qs
+        from youtube_resume import prepare_upload_metadata, prepare_resumable_start_request
+        args = dict(title='Test', description='Original café example', category_id='27',
+                    privacy='private', made_for_kids=False, realistic_synthetic_media=False,
+                    paid_placement=False, notify_subscribers=False)
+        raw, query, digest = prepare_upload_metadata(**args)
+        method, path, headers, body = prepare_resumable_start_request(
+            reviewed_metadata_sha256=digest, total=1234, **args)
+        self.assertEqual(method, 'POST')
+        self.assertEqual(urlsplit(path).path, '/upload/youtube/v3/videos')
+        self.assertEqual(parse_qs(urlsplit(path).query),
+            {k: [v] for k, v in dict(query, uploadType='resumable').items()})
+        self.assertEqual(body, raw)
+        self.assertEqual(headers, {'Content-Type': 'application/json; charset=UTF-8',
+            'Content-Length': str(len(raw)), 'X-Upload-Content-Length': '1234',
+            'X-Upload-Content-Type': 'video/mp4'})
+        for key, value in (('title','Changed'), ('privacy','public'),
+            ('notify_subscribers',True), ('paid_placement',True),
+            ('made_for_kids',True), ('realistic_synthetic_media',True)):
+            with self.assertRaises(ValueError):
+                prepare_resumable_start_request(reviewed_metadata_sha256=digest,
+                    total=1234, **dict(args, **{key:value}))
+        for length in (0,-1,True,1.2,2**63):
+            with self.assertRaises(ValueError):
+                prepare_resumable_start_request(reviewed_metadata_sha256=digest,
+                    total=length, **args)
+        for bad in ('b'*64, 'a'*63, None):
+            with self.assertRaises(ValueError):
+                prepare_resumable_start_request(reviewed_metadata_sha256=bad,
+                    total=1234, **args)
+
+
 if __name__ == '__main__': unittest.main()
