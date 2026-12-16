@@ -737,4 +737,42 @@ class StartIntentTests(unittest.TestCase):
             with self.assertRaises(ValueError): reserve_upload_start(conn, **dict(args,total=True))
 
 
+class ReservedStartResponseTests(unittest.TestCase):
+    def test_exact_start_binding_and_conflicts(self):
+        import sqlite3
+        import tempfile
+        import hashlib
+        from pathlib import Path
+        from youtube_resume import reserve_upload_start, bind_reserved_start_response
+        intent = dict(channel='UC'+'a'*22, media_sha256='a'*64,
+                      metadata_sha256='b'*64, total=1234, attempt_id='attempt-1')
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=test_secret'
+        args = dict(intent, observed_channel=intent['channel'], status=200, locations=[url])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'private.sqlite'
+            with sqlite3.connect(path) as conn:
+                self.assertFalse(bind_reserved_start_response(conn, **args))
+                self.assertTrue(reserve_upload_start(conn, **intent))
+                for changes in ({'status':201}, {'status':307}, {'status':429},
+                                {'locations':[]}, {'locations':[url,url]},
+                                {'locations':['https://evil.example/upload']},
+                                {'attempt_id':'wrong'}, {'total':1235},
+                                {'observed_channel':'UC'+'z'*22},
+                                {'metadata_sha256':'c'*64}):
+                    self.assertFalse(bind_reserved_start_response(conn, **dict(args, **changes)))
+                self.assertTrue(bind_reserved_start_response(conn, **args))
+                self.assertTrue(bind_reserved_start_response(conn, **args))
+                self.assertFalse(bind_reserved_start_response(conn, **dict(args, locations=[url+'2'])))
+                self.assertFalse(reserve_upload_start(conn, **intent))
+            with sqlite3.connect(path) as conn:
+                self.assertEqual(conn.execute('SELECT session_sha256 FROM youtube_upload_bindings').fetchone()[0],
+                                 hashlib.sha256(url.encode('ascii')).hexdigest())
+                self.assertEqual(conn.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0],1)
+                self.assertFalse(any('test_secret' in line for line in conn.iterdump()))
+                conn.execute('CREATE TABLE youtube_upload_receipts(channel TEXT, media_sha256 TEXT)')
+                conn.execute('INSERT INTO youtube_upload_receipts VALUES (?,?)',(intent['channel'],intent['media_sha256']))
+                conn.commit()
+                self.assertFalse(bind_reserved_start_response(conn, **args))
+
+
 if __name__ == '__main__': unittest.main()
