@@ -1120,4 +1120,28 @@ class ReservedReceiptTests(unittest.TestCase):
                 self.assertEqual(owner.call_count, 2)
                 self.assertEqual(db.execute('SELECT sum(general_units),sum(upload_units) FROM youtube_quota_attempts').fetchone(), (4,0))
 
+class ContradictoryProbeCompletionTests(unittest.TestCase):
+    def test_completion_with_range_or_location_requires_reconciliation(self):
+        from unittest.mock import MagicMock, patch
+        from youtube_resume import _send_status_probe
+        request = ('PUT', '/upload/youtube/v3/videos?upload_id=fictional',
+                   {'Content-Length': '0', 'Content-Range': 'bytes */10'}, b'')
+        for status in (200, 201):
+            for headers in ([('Location', 'https://example.invalid/replacement')],
+                            [('rAnGe', 'bytes=0-4')], []):
+                with self.subTest(status=status, headers=headers):
+                    response = MagicMock()
+                    response.status = status
+                    response.getheaders.return_value = headers
+                    response.read.return_value = b'{"id":"abcDEF_123-"}'
+                    with patch('http.client.HTTPSConnection') as transport:
+                        transport.return_value.getresponse.return_value = response
+                        result = _send_status_probe('fictional-token', 10, request)
+                    if headers:
+                        self.assertEqual(result.action, 'reconcile')
+                        response.read.assert_not_called()
+                    else:
+                        self.assertEqual(result.action, 'verify_channel_and_processing')
+                    transport.return_value.close.assert_called_once()
+
 if __name__ == '__main__': unittest.main()
