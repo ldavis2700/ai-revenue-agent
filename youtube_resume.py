@@ -918,16 +918,58 @@ def load_private_session(directory, session_sha256: str, *, sync: bool = False) 
         raise ValueError('private session recovery requires reconciliation') from None
 
 
+def verify_reviewed_media(media_path, *, media_sha256: str, total: int) -> None:
+    """Check the actual regular file before any upload quota or network use.
+
+    Bounded streaming avoids buffering a video in memory. No symlinks, devices
+    or FIFOs. The caller must still use the same verified bytes at transport;
+    this preflight is not a persistent file lock or proof of editorial review.
+    """
+    import hashlib
+    import hmac
+    import os
+    import stat
+    if (not isinstance(media_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', media_sha256)
+            or type(total) is not int or not 0 < total <= 2**63 - 1):
+        raise ValueError('invalid reviewed media identity')
+    try:
+        fd = os.open(media_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_size != total:
+                raise ValueError('reviewed media mismatch')
+            digest = hashlib.sha256()
+            remaining = total
+            while remaining:
+                chunk = os.read(fd, min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError('reviewed media truncated')
+                digest.update(chunk)
+                remaining -= len(chunk)
+            after = os.fstat(fd)
+            if (os.read(fd, 1) or
+                    (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=
+                    (after.st_size, after.st_mtime_ns, after.st_ctime_ns) or
+                    not hmac.compare_digest(digest.hexdigest(), media_sha256)):
+                raise ValueError('reviewed media mismatch')
+        finally:
+            os.close(fd)
+    except (OSError, TypeError, AttributeError, ValueError):
+        raise ValueError('reviewed media could not be verified') from None
+
+
 def prepare_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
                                  general_limit: int, upload_limit: int,
                                  access_token: str, expected_channel: str,
                                  media_sha256: str, reviewed_metadata_sha256: str,
-                                 total: int, **metadata):
+                                 total: int, media_path, **metadata):
     """Prepare one start request after quota, authenticated ownership and intent.
 
     This performs at most one channel ownership GET; it never sends the POST.
     The operator must independently verify the OAuth project, actual remaining
-    quota, media bytes and review provenance before calling. The caller must
+    quota and review provenance before calling. Actual media bytes are checked
+    before quota reservation. The caller must
     use the same credential and returned request, on the returned quota day,
     without redirects or automatic retries. The durable private DB must be
     shared by all workers. Quota is conservatively burned even when ownership
@@ -941,6 +983,7 @@ def prepare_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
         raise ValueError('invalid guarded upload start')
     request = prepare_resumable_start_request(
         reviewed_metadata_sha256=reviewed_metadata_sha256, total=total, **metadata)
+    verify_reviewed_media(media_path, media_sha256=media_sha256, total=total)
     day = _pacific_quota_day()
     # One channels.list and one videos.insert, separate buckets. No quota
     # defaults; caller supplies conservative verified project ceilings.
