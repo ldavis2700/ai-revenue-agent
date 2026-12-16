@@ -529,6 +529,11 @@ def reserve_reconciliation_quota(conn, *, project_id: str, attempt_id: str,
         return False
     day = _pacific_quota_day()
     try:
+        # A temporary or in-memory main database cannot preserve quota burns
+        # across process restarts; reject it before admitting any attempt.
+        if not any(row[1] == 'main' and row[2] for row in
+                   conn.execute('PRAGMA database_list')):
+            return False
         conn.execute('BEGIN IMMEDIATE')
         conn.execute("""CREATE TABLE IF NOT EXISTS youtube_quota_attempts (
             project_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
