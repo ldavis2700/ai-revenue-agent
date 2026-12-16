@@ -258,9 +258,13 @@ def run(path, *, fetcher=fetch, clock=time.time):
         return {'status': 'disabled', 'external_actions_allowed': False}
     if os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').lower() == 'true' or Path(str(path)+'.pause').exists():
         return {'status': 'paused', 'external_actions_allowed': False}
+    configured = tuple(sources())
+    if len({row[0] for row in configured}) != len(configured):
+        return {'status': 'invalid_configuration', 'sources': [],
+                'failure_code': 'duplicate_source_id', 'external_actions_allowed': False}
     results = []
     with connect(path) as db:
-        for source_id, url, topic in sources():
+        for source_id, url, topic in configured:
             if os.getenv('REVENUE_AGENT_KILL_SWITCH', 'false').lower() == 'true' or Path(str(path)+'.pause').exists():
                 break
             stamp = clock()
