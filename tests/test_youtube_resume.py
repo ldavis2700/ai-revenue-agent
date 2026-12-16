@@ -863,4 +863,63 @@ class IntegratedPrivateBindingTests(unittest.TestCase):
                 self.assertFalse(reserve_upload_start(conn, **intent))
                 self.assertFalse(any('synthetic_integrated' in line for line in conn.iterdump()))
 
+
+class RetainedStartRecoveryTests(unittest.TestCase):
+    def test_orphan_retention_requires_explicit_exact_recovery(self):
+        import sqlite3, tempfile
+        from pathlib import Path
+        from youtube_resume import reserve_upload_start, bind_reserved_start_response, retain_private_session
+        intent = dict(channel='UC'+'a'*22, media_sha256='a'*64,
+                      metadata_sha256='b'*64, total=1234, attempt_id='recovery-1')
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=synthetic_recovery'
+        args = dict(intent, observed_channel=intent['channel'], status=200, locations=[url])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = root/'sessions'
+            private.mkdir(mode=0o700)
+            path = root/'ledger.sqlite'
+            with sqlite3.connect(path) as conn:
+                self.assertTrue(reserve_upload_start(conn, **intent))
+                digest = retain_private_session(private, url)
+            with sqlite3.connect(path) as conn:
+                self.assertFalse(bind_reserved_start_response(conn, **args, private_directory=private))
+                self.assertFalse(bind_reserved_start_response(conn, **args, recovery_session_sha256=digest))
+                for changes in ({'attempt_id':'wrong'}, {'total':1235}, {'status':201},
+                                {'observed_channel':'UC'+'z'*22}, {'locations':[url+'2']}):
+                    self.assertFalse(bind_reserved_start_response(conn, **dict(args, **changes),
+                        private_directory=private, recovery_session_sha256=digest))
+                self.assertFalse(bind_reserved_start_response(conn, **args, private_directory=private,
+                    recovery_session_sha256='c'*64))
+                self.assertTrue(bind_reserved_start_response(conn, **args, private_directory=private,
+                    recovery_session_sha256=digest))
+                self.assertEqual(conn.execute('SELECT session_sha256 FROM youtube_upload_bindings').fetchone()[0], digest)
+                self.assertFalse(reserve_upload_start(conn, **intent))
+                self.assertEqual(len(list(private.iterdir())),1)
+                self.assertFalse(any('synthetic_recovery' in line for line in conn.iterdump()))
+
+    def test_recovery_never_creates_missing_or_accepts_corrupt_file(self):
+        import hashlib, sqlite3, tempfile
+        from pathlib import Path
+        from youtube_resume import reserve_upload_start, bind_reserved_start_response, retain_private_session
+        intent = dict(channel='UC'+'a'*22, media_sha256='a'*64,
+                      metadata_sha256='b'*64, total=1234, attempt_id='recovery-2')
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=synthetic_missing'
+        digest = hashlib.sha256(url.encode('ascii')).hexdigest()
+        args = dict(intent, observed_channel=intent['channel'], status=200, locations=[url])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = root/'sessions'
+            private.mkdir(mode=0o700)
+            with sqlite3.connect(root/'ledger.sqlite') as conn:
+                self.assertTrue(reserve_upload_start(conn, **intent))
+                self.assertFalse(bind_reserved_start_response(conn, **args, private_directory=private,
+                    recovery_session_sha256=digest))
+                self.assertEqual(list(private.iterdir()),[])
+                retain_private_session(private,url)
+                (private/digest).write_text(url+'changed')
+                self.assertFalse(bind_reserved_start_response(conn, **args, private_directory=private,
+                    recovery_session_sha256=digest))
+                self.assertFalse(reserve_upload_start(conn, **intent))
+                self.assertEqual((private/digest).read_text(),url+'changed')
+
 if __name__ == '__main__': unittest.main()
