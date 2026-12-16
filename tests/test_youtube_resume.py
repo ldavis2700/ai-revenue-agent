@@ -1144,4 +1144,40 @@ class ContradictoryProbeCompletionTests(unittest.TestCase):
                         self.assertEqual(result.action, 'verify_channel_and_processing')
                     transport.return_value.close.assert_called_once()
 
+class RetryAfterProbeTests(unittest.TestCase):
+    def test_provider_delay_prevents_immediate_resume(self):
+        from unittest.mock import MagicMock, patch
+        from youtube_resume import _send_status_probe
+        request = ('PUT', '/upload/youtube/v3/videos?upload_id=fictional',
+                   {'Content-Length':'0','Content-Range':'bytes */10'}, b'')
+        for status in (308, 429, 503):
+            for values, action, delay in (
+                (['120'], 'backoff_then_probe', 120),
+                (['0'], 'backoff_then_probe', 0),
+                (['garbage'], 'reconcile', None),
+                (['10','20'], 'reconcile', None),
+                ([], 'resume' if status == 308 else 'backoff_then_probe', None)):
+                with self.subTest(status=status, values=values):
+                    response = MagicMock()
+                    response.status = status
+                    response.getheaders.return_value = ([('Range','bytes=0-4')] if status == 308 else []) + [('rEtRy-AfTeR',v) for v in values]
+                    with patch('http.client.HTTPSConnection') as transport:
+                        transport.return_value.getresponse.return_value = response
+                        result = _send_status_probe('fictional-token',10,request)
+                    self.assertEqual(result.action,action)
+                    self.assertEqual(result.retry_after_seconds,delay)
+                    self.assertEqual(result.offset,5 if action == 'resume' else None)
+                    transport.return_value.request.assert_called_once()
+                    transport.return_value.close.assert_called_once()
+
+    def test_http_date_delay(self):
+        from datetime import datetime, timezone
+        from youtube_resume import _retry_after_seconds
+        now = datetime(2026,12,16,23,0,0,500000,tzinfo=timezone.utc)
+        self.assertEqual(_retry_after_seconds(['Wed, 16 Dec 2026 23:01:00 GMT'],now=now),60)
+        self.assertEqual(_retry_after_seconds(['Wed, 16 Dec 2026 22:59:00 GMT'],now=now),0)
+        with self.assertRaises(ValueError):
+            _retry_after_seconds(['Wed, 16 Dec 2026 23:01:00'],now=now)
+
+
 if __name__ == '__main__': unittest.main()
