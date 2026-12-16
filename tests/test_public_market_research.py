@@ -239,5 +239,42 @@ class PublicResearchTests(unittest.TestCase):
                 self.assertEqual(result[0]['references'],[])
                 self.assertEqual(result[0]['excluded_dated_references'],1)
 
+    def test_retired_source_history_is_not_active_evidence(self):
+        now = datetime(2026, 11, 12, tzinfo=timezone.utc).timestamp()
+        research.run(self.path, fetcher=self.fetch, clock=lambda: now)
+        candidates = [{'id':'workflow','name':'Workflow audit'}]
+        with research.connect(self.path) as db:
+            with patch.object(research, 'sources', return_value=(research.SOURCES[0],)):
+                self.assertEqual(research.summary(db,clock=lambda:now+1)['fresh_sources'],1)
+                self.assertEqual(research.summary(db,clock=lambda:now+1)['items'],1)
+                self.assertEqual(research.review_queue(db,candidates,clock=lambda:now+1)[0]['references'],[])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM public_research_sources').fetchone()[0],3)
+            with patch.object(research, 'sources', return_value=()):
+                self.assertEqual(research.summary(db,clock=lambda:now+1)['sources_checked'],0)
+
+    def test_reused_source_id_fails_closed_before_fetch(self):
+        research.run(self.path, fetcher=self.fetch, clock=lambda:100000)
+        old = research.SOURCES[2]
+        replacement = (old[0], 'https://stripe.com/payments/pricing', old[2])
+        count = len(self.calls)
+        with patch.object(research, 'sources', return_value=(replacement,)):
+            result = research.run(self.path,fetcher=self.fetch,clock=lambda:100001)
+            self.assertEqual(result['sources'][0]['failure_code'],'source_identity_requires_new_id')
+            self.assertEqual(len(self.calls),count)
+            with research.connect(self.path) as db:
+                self.assertEqual(research.summary(db,clock=lambda:100001)['fresh_sources'],0)
+                self.assertEqual(db.execute('SELECT url FROM public_research_sources WHERE source_id=?',(old[0],)).fetchone()[0],old[1])
+
+    def test_retired_failure_does_not_pollute_active_diagnostics(self):
+        def denied(url):
+            if 'stripe.com' in url:
+                raise HTTPError(url, 403, 'blocked', None, None)
+            return self.fetch(url)
+        research.run(self.path,fetcher=denied,clock=lambda:100000)
+        with research.connect(self.path) as db:
+            with patch.object(research, 'sources', return_value=research.SOURCES[:2]):
+                self.assertEqual(research.summary(db,clock=lambda:100001)['unavailable_details'],[])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM public_research_failures').fetchone()[0],1)
+
 
 if __name__=='__main__':unittest.main()
