@@ -637,3 +637,48 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
                 conn.rollback()
             released = False
     return result if released else UploadDecision('reconcile')
+
+
+def prepare_upload_metadata(*, title: str, description: str, category_id: str,
+                            privacy: str, made_for_kids: bool,
+                            realistic_synthetic_media: bool, paid_placement: bool,
+                            notify_subscribers: bool):
+    """Build explicit reviewed insert metadata; no OAuth, quota or upload.
+
+    Editorial decisions must come from the reviewed exact asset, never defaults.
+    The digest binds the exact canonical body and query settings, including
+    subscriber notification intent. A caller must send those same bytes/settings.
+    Scheduled publishing and brand-partner linking are intentionally unsupported.
+    """
+    import hashlib
+    import json
+    import re
+    if (not isinstance(title, str) or not title.strip() or len(title) > 100
+            or not isinstance(description, str)
+            or not isinstance(category_id, str)
+            or not re.fullmatch(r'[1-9][0-9]{0,8}', category_id)
+            or privacy not in ('private', 'unlisted', 'public')
+            or any(type(v) is not bool for v in (made_for_kids,
+                realistic_synthetic_media, paid_placement, notify_subscribers))):
+        raise ValueError('invalid reviewed upload metadata')
+    try:
+        if (len(description.encode('utf-8')) > 5000
+                or any(c in title + description for c in '<>')
+                or any(ord(c) < 32 and c not in '\n\t' for c in description)
+                or any(ord(c) < 32 for c in title)):
+            raise ValueError('invalid reviewed upload metadata')
+        body = {'snippet': {'title': title, 'description': description,
+                            'categoryId': category_id},
+                'status': {'privacyStatus': privacy,
+                           'selfDeclaredMadeForKids': made_for_kids,
+                           'containsSyntheticMedia': realistic_synthetic_media},
+                'paidProductPlacementDetails': {'hasPaidProductPlacement': paid_placement}}
+        query = {'part': 'snippet,status,paidProductPlacementDetails',
+                 'notifySubscribers': 'true' if notify_subscribers else 'false'}
+        canonical = lambda value: json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                              separators=(',', ':'), allow_nan=False).encode('utf-8')
+        body_bytes = canonical(body)
+        digest = hashlib.sha256(canonical({'body': body, 'query': query})).hexdigest()
+    except UnicodeError:
+        raise ValueError('invalid reviewed upload metadata') from None
+    return body_bytes, query, digest
