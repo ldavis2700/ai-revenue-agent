@@ -775,4 +775,63 @@ class ReservedStartResponseTests(unittest.TestCase):
                 self.assertFalse(bind_reserved_start_response(conn, **args))
 
 
+
+class PrivateSessionRetentionTests(unittest.TestCase):
+    def test_private_round_trip_no_overwrite_and_tamper(self):
+        import hashlib
+        import os
+        import tempfile
+        from pathlib import Path
+        from youtube_resume import retain_private_session, load_private_session
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=synthetic_test'
+        with tempfile.TemporaryDirectory() as tmp:
+            digest = retain_private_session(tmp, url)
+            self.assertEqual(digest, hashlib.sha256(url.encode('ascii')).hexdigest())
+            path = Path(tmp)/digest
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(load_private_session(tmp, digest), url)
+            with self.assertRaisesRegex(ValueError, 'requires reconciliation'):
+                retain_private_session(tmp, url)
+            self.assertEqual(load_private_session(tmp, digest), url)
+            os.chmod(path, 0o644)
+            with self.assertRaisesRegex(ValueError, 'requires reconciliation'):
+                load_private_session(tmp, digest)
+            os.chmod(path, 0o600)
+            path.write_text(url+'2')
+            with self.assertRaisesRegex(ValueError, 'requires reconciliation'):
+                load_private_session(tmp, digest)
+
+    def test_links_permissions_and_missing_fail_closed(self):
+        import hashlib
+        import os
+        import tempfile
+        from pathlib import Path
+        from youtube_resume import retain_private_session, load_private_session
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=synthetic_test'
+        digest = hashlib.sha256(url.encode('ascii')).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = root/'private'
+            private.mkdir(mode=0o700)
+            alias = root/'alias'
+            alias.symlink_to(private, target_is_directory=True)
+            with self.assertRaises(ValueError): retain_private_session(alias, url)
+            with self.assertRaises(ValueError): load_private_session(private, digest)
+            os.chmod(private, 0o755)
+            with self.assertRaises(ValueError): retain_private_session(private, url)
+            os.chmod(private, 0o700)
+            target = root/'target'
+            target.write_text(url)
+            target.chmod(0o600)
+            path = private/digest
+            path.symlink_to(target)
+            with self.assertRaises(ValueError): retain_private_session(private, url)
+            with self.assertRaises(ValueError): load_private_session(private, digest)
+            path.unlink()
+            os.link(target, path)
+            with self.assertRaises(ValueError): load_private_session(private, digest)
+            with self.assertRaises(ValueError): load_private_session(private, '../target')
+            self.assertEqual(target.read_text(), url)
+
+
 if __name__ == '__main__': unittest.main()
