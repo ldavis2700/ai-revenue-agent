@@ -682,3 +682,28 @@ def prepare_upload_metadata(*, title: str, description: str, category_id: str,
     except UnicodeError:
         raise ValueError('invalid reviewed upload metadata') from None
     return body_bytes, query, digest
+
+def prepare_resumable_start_request(*, reviewed_metadata_sha256: str, total: int,
+                                    **metadata):
+    """Build a fixed MP4 session-initiation request without sending it.
+
+    The caller must verify actual media bytes/length and exact review provenance,
+    reserve quota, verify OAuth/channel ownership, and persist a unique start
+    intent before transport. Never replay an ambiguous POST automatically.
+    This returns no credentials and performs no network or database writes.
+    """
+    import hmac
+    import re
+    from urllib.parse import urlencode
+    if (not isinstance(reviewed_metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', reviewed_metadata_sha256)
+            or type(total) is not int or not 0 < total <= 2**63 - 1):
+        raise ValueError('invalid reviewed upload start')
+    body, query, digest = prepare_upload_metadata(**metadata)
+    if not hmac.compare_digest(reviewed_metadata_sha256, digest):
+        raise ValueError('upload metadata differs from reviewed revision')
+    path = '/upload/youtube/v3/videos?' + urlencode({'uploadType': 'resumable', **query})
+    return ('POST', path, {'Content-Type': 'application/json; charset=UTF-8',
+                          'Content-Length': str(len(body)),
+                          'X-Upload-Content-Length': str(total),
+                          'X-Upload-Content-Type': 'video/mp4'}, body)
