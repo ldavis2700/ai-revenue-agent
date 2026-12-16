@@ -698,4 +698,43 @@ class StartRequestTests(unittest.TestCase):
                     total=1234, **args)
 
 
+class StartIntentTests(unittest.TestCase):
+    def test_persistent_duplicate_and_attempt_collision(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from youtube_resume import reserve_upload_start
+        args = dict(channel='UC'+'a'*22, media_sha256='a'*64,
+                    metadata_sha256='b'*64, total=1234, attempt_id='attempt-1')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'private.sqlite'
+            with sqlite3.connect(path) as conn:
+                self.assertTrue(reserve_upload_start(conn, **args))
+            with sqlite3.connect(path) as other:
+                for changes in ({}, {'attempt_id':'attempt-2'}, {'metadata_sha256':'c'*64},
+                                {'total':1235}, {'media_sha256':'d'*64}):
+                    self.assertFalse(reserve_upload_start(other, **dict(args, **changes)))
+                self.assertEqual(other.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0], 1)
+                self.assertTrue(reserve_upload_start(other, **dict(args, media_sha256='d'*64, attempt_id='attempt-3')))
+
+    def test_existing_binding_or_receipt_and_uncommitted(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from youtube_resume import reserve_upload_start
+        args = dict(channel='UC'+'a'*22, media_sha256='a'*64,
+                    metadata_sha256='b'*64, total=1234, attempt_id='attempt-1')
+        for table in ('youtube_upload_bindings', 'youtube_upload_receipts'):
+            with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(Path(tmp)/'private.sqlite') as conn:
+                conn.execute(f'CREATE TABLE {table}(channel TEXT, media_sha256 TEXT)')
+                conn.execute(f'INSERT INTO {table} VALUES (?,?)', (args['channel'], args['media_sha256']))
+                self.assertFalse(reserve_upload_start(conn, **args))
+                self.assertTrue(conn.in_transaction)
+                conn.commit()
+                self.assertFalse(reserve_upload_start(conn, **args))
+        with sqlite3.connect(':memory:') as conn:
+            self.assertFalse(reserve_upload_start(conn, **args))
+            with self.assertRaises(ValueError): reserve_upload_start(conn, **dict(args,total=True))
+
+
 if __name__ == '__main__': unittest.main()
