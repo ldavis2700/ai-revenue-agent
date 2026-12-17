@@ -1180,4 +1180,46 @@ class RetryAfterProbeTests(unittest.TestCase):
             _retry_after_seconds(['Wed, 16 Dec 2026 23:01:00'],now=now)
 
 
+class PersistentProbeCooldownTests(unittest.TestCase):
+    def test_delay_survives_reopen_and_does_not_burn_quota(self):
+        import sqlite3, tempfile
+        from contextlib import closing
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import bind_upload_session, execute_reserved_status_probe
+        channel, media, metadata = 'UC'+'a'*22, 'a'*64, 'b'*64
+        session = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        args = dict(project_id='project-a', general_units=1, upload_units=1,
+                    general_limit=10, upload_limit=10, access_token='fictional-token',
+                    expected_channel=channel, media_sha256=media, metadata_sha256=metadata,
+                    total=100, session_url=session)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'private.sqlite'
+            with patch('youtube_resume._pacific_quota_day', return_value='2026-12-16'), \
+                 patch('time.time', return_value=1000.25) as clock, \
+                 patch('youtube_resume.execute_status_probe',
+                       return_value=UploadDecision('backoff_then_probe', retry_after_seconds=120)) as probe:
+                with closing(sqlite3.connect(path)) as db:
+                    bind_upload_session(db, expected_channel=channel, observed_channel=channel,
+                                        media_sha256=media, metadata_sha256=metadata,
+                                        total=100, session_url=session)
+                    db.commit()
+                    self.assertEqual(execute_reserved_status_probe(db, attempt_id='first', **args).action,
+                                     'backoff_then_probe')
+                    self.assertEqual(db.execute('SELECT not_before FROM youtube_probe_cooldowns').fetchone(), (1121,))
+                with closing(sqlite3.connect(path)) as db:
+                    clock.return_value = 1100.1
+                    result = execute_reserved_status_probe(db, attempt_id='second', **args)
+                    self.assertEqual(result, UploadDecision('backoff_then_probe', retry_after_seconds=21))
+                    self.assertEqual(probe.call_count, 1)
+                    self.assertEqual(db.execute('SELECT count(*) FROM youtube_quota_attempts').fetchone(), (1,))
+                    clock.return_value = 1121
+                    probe.return_value = UploadDecision('resume', 10)
+                    self.assertEqual(execute_reserved_status_probe(db, attempt_id='second', **args),
+                                     UploadDecision('resume', 10))
+                    self.assertEqual(probe.call_count, 2)
+                    self.assertEqual(db.execute('SELECT count(*) FROM youtube_quota_attempts').fetchone(), (2,))
+                    self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(), (0,))
+
+
 if __name__ == '__main__': unittest.main()
