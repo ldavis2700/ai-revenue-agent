@@ -658,8 +658,13 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
     for BOTH provider calls must be verified independently by the operator.
     A crashed process leaves its claim in place for manual reconciliation;
     there is deliberately no time-based takeover or automatic replay.
+    Persist provider retry delays per binding before releasing a claim; a
+    60-second minimum applies to guarded transient responses. Callers may
+    use a longer exponential backoff and must still re-probe after it.
     """
     import sqlite3
+    import math
+    import time
     # Every probe includes an authenticated channels.list call (one general
     # quota unit). The independently established status-probe cost is additional.
     # Reject under-reservation before claiming a session or making any request.
@@ -682,6 +687,18 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
             channel TEXT NOT NULL, media_sha256 TEXT NOT NULL,
             attempt_id TEXT NOT NULL, PRIMARY KEY(channel, media_sha256)
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS youtube_probe_cooldowns (
+            channel TEXT NOT NULL, media_sha256 TEXT NOT NULL,
+            not_before INTEGER NOT NULL CHECK(not_before >= 0),
+            PRIMARY KEY(channel, media_sha256)
+        )""")
+        cooldown = conn.execute("""SELECT not_before FROM youtube_probe_cooldowns
+            WHERE channel=? AND media_sha256=?""", key).fetchone()
+        if cooldown is not None:
+            remaining = math.ceil(cooldown[0] - time.time())
+            if remaining > 0:
+                conn.commit()
+                return UploadDecision('backoff_then_probe', retry_after_seconds=remaining)
         inserted = conn.execute("""INSERT INTO youtube_probe_claims VALUES (?,?,?)
             ON CONFLICT(channel,media_sha256) DO NOTHING""",
             (*key, attempt_id)).rowcount
@@ -708,6 +725,18 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
         try:
             if not conn.in_transaction:
                 conn.execute('BEGIN IMMEDIATE')
+                # Persist provider delay before releasing the exclusive claim.
+                # Failure rolls back both operations, retaining the claim.
+                if result.action == 'backoff_then_probe':
+                    delay = result.retry_after_seconds
+                    delay = max(60, delay if delay is not None else 0)
+                    deadline = math.ceil(time.time()) + delay
+                    conn.execute("""INSERT INTO youtube_probe_cooldowns
+                        SELECT channel, media_sha256, ? FROM youtube_probe_claims
+                        WHERE channel=? AND media_sha256=? AND attempt_id=?
+                        ON CONFLICT(channel,media_sha256) DO UPDATE SET
+                        not_before=max(not_before,excluded.not_before)""",
+                        (deadline, *key, attempt_id))
                 released = conn.execute("""DELETE FROM youtube_probe_claims
                     WHERE channel=? AND media_sha256=? AND attempt_id=?""",
                     (*key, attempt_id)).rowcount == 1
