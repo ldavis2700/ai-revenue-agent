@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 SOURCES = (
     ('upwork_research', 'https://www.upwork.com/research', 'market_demand'),
     ('openai_news', 'https://openai.com/news/rss.xml', 'technical_capability'),
-    ('stripe_pricing', 'https://stripe.com/pricing', 'delivery_cost'),
+    ('stripe_pricing', 'https://stripe.com/payments/pricing', 'delivery_cost'),
 )
 FRANTIC_SOURCE = ('frantic_board', 'https://gofrantic.com/v1/board', 'market_demand')
 FRANTIC_DETAIL = 'https://gofrantic.com/v1/bounties/'
