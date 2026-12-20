@@ -24,6 +24,7 @@ STAGES = (
     ('research', 'scripts/public_market_research.py'),
     ('financing_readiness', 'scripts/business_financing_cycle.py'),
     ('inherited_property_research', 'scripts/inherited_property_cycle.py'),
+    ('assumable_mortgage_research', 'scripts/assumable_mortgage_cycle.py'),
     ('learn', 'scripts/experiment_learning.py'),
     ('self_review', 'scripts/self_improvement_cycle.py'),
 )
@@ -233,4 +234,5 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
 
