@@ -1154,3 +1154,68 @@ def prepare_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
     if _pacific_quota_day() != day:
         return None
     return day, request
+
+
+def execute_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
+                                 general_limit: int, upload_limit: int,
+                                 access_token: str, expected_channel: str,
+                                 media_sha256: str, reviewed_metadata_sha256: str,
+                                 total: int, media_path, private_directory, **metadata) -> str:
+    """Initiate one reviewed resumable session and retain its binding privately.
+
+    Operator must establish authorization, reviewed asset and actual project
+    quota before calling. This is an isolated transport, not a scheduler or
+    publication. No video bytes are sent here. All uncertain outcomes remain
+    fenced by the durable start intent; never replay a POST to recover.
+    """
+    import http.client
+    import os
+    if (not isinstance(access_token, str)
+            or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}', access_token)):
+        return 'blocked_preflight'
+    try:
+        directory_fd = _private_session_directory(private_directory)
+        os.close(directory_fd)
+    except (OSError, ValueError, TypeError):
+        return 'blocked_preflight'
+    prepared = prepare_guarded_upload_start(
+        conn, project_id=project_id, attempt_id=attempt_id,
+        general_limit=general_limit, upload_limit=upload_limit,
+        access_token=access_token, expected_channel=expected_channel,
+        media_sha256=media_sha256, reviewed_metadata_sha256=reviewed_metadata_sha256,
+        total=total, media_path=media_path, **metadata)
+    if prepared is None:
+        return 'blocked_or_reconcile'
+    day, (method, path, headers, body) = prepared
+    if _pacific_quota_day() != day:
+        return 'reconcile_start'
+    connection = None
+    try:
+        connection = http.client.HTTPSConnection('www.googleapis.com', timeout=10)
+        if _pacific_quota_day() != day:
+            return 'reconcile_start'
+        connection.request(method, path, body=body,
+                           headers={**headers, 'Authorization': 'Bearer ' + access_token,
+                                    'Accept-Encoding': 'identity'})
+        response = connection.getresponse()
+        if response.status != 200:
+            return 'reconcile_start'
+        response_headers = response.getheaders()
+        if any(name.lower() == 'range' for name, _ in response_headers):
+            return 'reconcile_start'
+        locations = [value for name, value in response_headers if name.lower() == 'location']
+        if not bind_reserved_start_response(
+                conn, channel=expected_channel, observed_channel=expected_channel,
+                media_sha256=media_sha256, metadata_sha256=reviewed_metadata_sha256,
+                total=total, attempt_id=attempt_id, status=response.status,
+                locations=locations, private_directory=private_directory):
+            return 'reconcile_start'
+        return 'session_bound'
+    except (OSError, http.client.HTTPException, ValueError):
+        return 'reconcile_start'
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except (OSError, http.client.HTTPException):
+                pass

@@ -1225,4 +1225,71 @@ class PersistentProbeCooldownTests(unittest.TestCase):
                     self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(), (0,))
 
 
+
+
+class GuardedStartTransportTests(unittest.TestCase):
+    def test_single_post_binding_and_uncertain_outcomes(self):
+        import hashlib
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import execute_guarded_upload_start, prepare_upload_metadata
+        channel = 'UC' + 'a' * 22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        metadata = dict(title='Original test', description='Fictional data',
+                        category_id='27', privacy='private', made_for_kids=False,
+                        realistic_synthetic_media=False, paid_placement=False,
+                        notify_subscribers=False)
+        _, _, digest = prepare_upload_metadata(**metadata)
+        for status, headers, error, expected in (
+                (200, [('Location', url)], None, 'session_bound'),
+                (200, [('Location', url), ('location', url)], None, 'reconcile_start'),
+                (200, [('Location', url), ('Range','bytes=0-2')], None, 'reconcile_start'),
+                (200, [('Location', 'https://example.invalid/secret')], None, 'reconcile_start'),
+                (307, [('Location', url)], None, 'reconcile_start'),
+                (503, [], None, 'reconcile_start'),
+                (200, [], OSError('fictional secret'), 'reconcile_start')):
+            with self.subTest(status=status, headers=headers, error=type(error).__name__):
+                with tempfile.TemporaryDirectory() as folder:
+                    directory = Path(folder)
+                    private = directory / 'sessions'
+                    private.mkdir(mode=0o700)
+                    media = directory / 'media.mp4'
+                    media.write_bytes(b'fictional media')
+                    db = sqlite3.connect(directory / 'private.sqlite')
+                    args = dict(project_id='project-a', general_limit=10, upload_limit=10,
+                                access_token='fictional-token', expected_channel=channel,
+                                media_sha256=hashlib.sha256(media.read_bytes()).hexdigest(),
+                                reviewed_metadata_sha256=digest, total=media.stat().st_size,
+                                media_path=media, private_directory=private, **metadata)
+                    try:
+                        with patch('youtube_resume._pacific_quota_day', return_value='2026-12-19'), \
+                             patch('youtube_resume.check_authenticated_channel', return_value='matched_expected_channel'), \
+                             patch('http.client.HTTPSConnection') as transport:
+                            connection = transport.return_value
+                            response = connection.getresponse.return_value
+                            response.status = status
+                            response.getheaders.return_value = headers
+                            connection.request.side_effect = error
+                            self.assertEqual(execute_guarded_upload_start(db, attempt_id='first', **args), expected)
+                            self.assertEqual(db.execute('SELECT count(*) FROM youtube_upload_start_intents').fetchone()[0], 1)
+                            self.assertEqual(execute_guarded_upload_start(db, attempt_id='second', **args),
+                                             'blocked_or_reconcile')
+                            connection.request.assert_called_once()
+                            connection.close.assert_called_once()
+                            transport.assert_called_once_with('www.googleapis.com', timeout=10)
+                            self.assertEqual(connection.request.call_args.args[0], 'POST')
+                            self.assertEqual(connection.request.call_args.kwargs['headers']['Authorization'],
+                                             'Bearer fictional-token')
+                            response.read.assert_not_called()
+                            if expected == 'session_bound':
+                                self.assertEqual(db.execute('SELECT count(*) FROM youtube_upload_bindings').fetchone()[0], 1)
+                                self.assertEqual(len(list(private.iterdir())), 1)
+                            else:
+                                self.assertEqual(len(list(private.iterdir())), 0)
+                    finally:
+                        db.close()
+
+
 if __name__ == '__main__': unittest.main()
