@@ -1763,4 +1763,73 @@ class ReviewedVideoMetadataTests(unittest.TestCase):
         self.assertEqual(self.classify(), 'reconcile')
 
 
+class ReservedReviewedMetadataTests(unittest.TestCase):
+    def test_receipt_bound_readable_metadata_is_optional_and_quota_guarded(self):
+        import sqlite3, tempfile, copy
+        from pathlib import Path
+        from contextlib import closing
+        from unittest.mock import patch
+        from youtube_resume import (prepare_upload_metadata, bind_upload_session,
+            record_upload_receipt, reconcile_reserved_recorded_upload)
+        channel = 'UC' + 'a'*22
+        video_id = 'abcDEF_123-'
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        metadata = dict(title='Reviewed lesson', description='Original description',
+            category_id='27', privacy='private', made_for_kids=False,
+            realistic_synthetic_media=True, paid_placement=False, notify_subscribers=False)
+        _, _, digest = prepare_upload_metadata(**metadata)
+        response = {'items': [{'id': video_id,
+            'snippet': {'channelId': channel, 'title': metadata['title'],
+                'description': metadata['description'], 'categoryId': '27'},
+            'status': {'uploadStatus': 'processed', 'privacyStatus': 'private',
+                'selfDeclaredMadeForKids': False, 'madeForKids': False},
+            'processingDetails': {'processingStatus': 'succeeded'},
+            'paidProductPlacementDetails': {'hasPaidProductPlacement': False}}]}
+        for case, expected in (
+            ('match', 'reviewed_readable_metadata_matched'),
+            ('changed_review', 'metadata_mismatch_or_unverified'),
+            ('changed_provider', 'metadata_mismatch_or_unverified'),
+            ('receipt_changed', 'reconcile'),
+            ('rollover', 'reconcile'),
+            ('quota', 'reconcile')):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder)/'private.sqlite'
+                with closing(sqlite3.connect(path)) as db, closing(sqlite3.connect(path)) as other:
+                    bind_upload_session(db, expected_channel=channel, observed_channel=channel,
+                        media_sha256='a'*64, metadata_sha256=digest, total=100, session_url=url)
+                    record_upload_receipt(db, channel=channel, observed_channel=channel,
+                        media_sha256='a'*64, metadata_sha256=digest, session_url=url, video_id=video_id)
+                    db.commit()
+                    payload = copy.deepcopy(response)
+                    review = dict(metadata)
+                    if case == 'changed_review':
+                        review['notify_subscribers'] = True
+                    if case == 'changed_provider':
+                        payload['items'][0]['status']['privacyStatus'] = 'public'
+                    day = ['2026-12-20']
+                    def read(**kwargs):
+                        self.assertIn('paidProductPlacementDetails', kwargs['path'])
+                        self.assertTrue(kwargs['path'].endswith('id=' + video_id))
+                        if case == 'receipt_changed':
+                            other.execute("UPDATE youtube_upload_receipts SET video_id='xyzDEF_123-'")
+                            other.commit()
+                        if case == 'rollover':
+                            day[0] = '2026-12-21'
+                        return payload
+                    with patch('youtube_resume._pacific_quota_day', side_effect=lambda: day[0]), \
+                         patch('youtube_resume.check_authenticated_channel', return_value='matched_expected_channel') as own, \
+                         patch('youtube_resume._read_youtube_resource', side_effect=read) as fetch, \
+                         patch('youtube_resume._send_status_probe') as send:
+                        actual = reconcile_reserved_recorded_upload(db,
+                            project_id='project-a', attempt_id='first', general_limit=1 if case == 'quota' else 10,
+                            upload_limit=10, access_token='fictional-token', expected_channel=channel,
+                            media_sha256='a'*64, metadata_sha256=digest, reviewed_metadata=review)
+                        self.assertEqual(actual, expected)
+                        self.assertEqual(own.call_count, int(case not in ('quota', 'changed_review')))
+                        self.assertEqual(fetch.call_count, own.call_count)
+                        send.assert_not_called()
+                    self.assertEqual(db.execute('SELECT count(*) FROM youtube_upload_receipts').fetchone(), (1,))
+
+
+
 if __name__ == '__main__': unittest.main()

@@ -320,7 +320,8 @@ def check_authenticated_video(*, access_token: str, expected_id: str,
 
 def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
                               media_sha256: str, metadata_sha256: str,
-                              _reserved_day: str | None = None) -> str:
+                              _reserved_day: str | None = None,
+                              reviewed_metadata: dict | None = None) -> str:
     """Read a previously recorded upload using the same owner credential.
 
     Never creates or changes a binding, starts an upload, or marks publication.
@@ -337,6 +338,13 @@ def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
             or not isinstance(metadata_sha256, str)
             or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)):
         raise ValueError('invalid upload reconciliation identity')
+    if reviewed_metadata is not None:
+        try:
+            _, _, digest = prepare_upload_metadata(**reviewed_metadata)
+        except (TypeError, ValueError):
+            return 'metadata_mismatch_or_unverified'
+        if digest != metadata_sha256:
+            return 'metadata_mismatch_or_unverified'
     def committed_receipt():
         if conn.in_transaction:
             return None
@@ -366,17 +374,26 @@ def reconcile_recorded_upload(conn, *, access_token: str, expected_channel: str,
     if (committed_receipt() != video_id
             or (_reserved_day is not None and _pacific_quota_day() != _reserved_day)):
         return 'reconcile'
-    result = check_authenticated_video(access_token=access_token,
-                                       expected_id=video_id,
-                                       expected_channel=expected_channel)
-    # The provider result must still refer to the committed receipt.
-    return result if committed_receipt() == video_id else 'reconcile'
+    if reviewed_metadata is None:
+        result = check_authenticated_video(access_token=access_token,
+                                           expected_id=video_id,
+                                           expected_channel=expected_channel)
+    else:
+        response = _read_youtube_resource(access_token=access_token,
+            path='/youtube/v3/videos?part=snippet%2Cstatus%2CprocessingDetails%2CpaidProductPlacementDetails&id=' + video_id)
+        result = verify_reviewed_video_metadata(expected_id=video_id,
+            expected_channel=expected_channel, reviewed_metadata_sha256=metadata_sha256,
+            response=response, **reviewed_metadata)
+    # Neither a changed receipt nor a quota-day rollover can certify acceptance.
+    return result if (committed_receipt() == video_id and
+        (_reserved_day is None or _pacific_quota_day() == _reserved_day)) else 'reconcile'
 
 
 def reconcile_reserved_recorded_upload(conn, *, project_id: str, attempt_id: str,
                                        general_limit: int, upload_limit: int,
                                        access_token: str, expected_channel: str,
-                                       media_sha256: str, metadata_sha256: str) -> str:
+                                       media_sha256: str, metadata_sha256: str,
+                                       reviewed_metadata: dict | None = None) -> str:
     """Conservatively reserve two general units for channel and video reads.
 
     The operator independently verifies the OAuth quota project and available
@@ -391,6 +408,16 @@ def reconcile_reserved_recorded_upload(conn, *, project_id: str, attempt_id: str
             or not re.fullmatch(r'[0-9a-f]{64}', metadata_sha256)
             or not isinstance(access_token, str) or not access_token.strip()):
         raise ValueError('invalid reserved receipt reconciliation identity')
+    if reviewed_metadata is not None:
+        if not isinstance(reviewed_metadata, dict):
+            return 'metadata_mismatch_or_unverified'
+        reviewed_metadata = dict(reviewed_metadata)
+        try:
+            _, _, digest = prepare_upload_metadata(**reviewed_metadata)
+        except (TypeError, ValueError):
+            return 'metadata_mismatch_or_unverified'
+        if digest != metadata_sha256:
+            return 'metadata_mismatch_or_unverified'
     day = _pacific_quota_day()
     if not reserve_reconciliation_quota(conn, project_id=project_id,
             attempt_id=attempt_id, general_units=2, upload_units=0,
@@ -400,7 +427,8 @@ def reconcile_reserved_recorded_upload(conn, *, project_id: str, attempt_id: str
         return 'reconcile'
     return reconcile_recorded_upload(conn, access_token=access_token,
             expected_channel=expected_channel, media_sha256=media_sha256,
-            metadata_sha256=metadata_sha256, _reserved_day=day)
+            metadata_sha256=metadata_sha256, _reserved_day=day,
+            **({'reviewed_metadata': reviewed_metadata} if reviewed_metadata is not None else {}))
 
 
 def prepare_status_probe(conn, *, expected_channel: str, media_sha256: str,
