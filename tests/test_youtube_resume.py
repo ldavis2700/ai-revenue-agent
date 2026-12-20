@@ -1506,4 +1506,68 @@ class UploadClaimContentionTests(unittest.TestCase):
                 self.assertEqual(reopened.execute(
                     'SELECT count(*) FROM youtube_quota_attempts').fetchone(), (1,))
 
+
+class CompletionReceiptOrchestrationTests(unittest.TestCase):
+    def test_verified_completion_is_durable_and_uncertainty_does_not_record(self):
+        import sqlite3, tempfile
+        from pathlib import Path
+        from contextlib import closing
+        from unittest.mock import patch
+        from youtube_resume import (bind_upload_session, retain_private_session,
+                                    execute_reserved_completion_probe)
+        channel = 'UC' + 'a'*22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        video_id = 'abcDEF_123-'
+        for action, verification, expected in (
+                ('verify_channel_and_processing', 'wait_processing', 'receipt_recorded'),
+                ('verify_channel_and_processing', 'processed_nonpublic', 'receipt_recorded'),
+                ('verify_channel_and_processing', 'reconcile', 'reconcile'),
+                ('verify_channel_and_processing', 'blocked_provider_failure', 'reconcile'),
+                ('resume', None, 'resume')):
+            with self.subTest(action=action, verification=verification):
+                with tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    private = root/'sessions'
+                    private.mkdir(mode=0o700)
+                    digest = retain_private_session(private, url)
+                    path = root/'private.sqlite'
+                    args = dict(project_id='project-a', general_limit=10, upload_limit=10,
+                                probe_general_units=1, probe_upload_units=1,
+                                access_token='fictional-token', expected_channel=channel,
+                                media_sha256='a'*64, metadata_sha256='b'*64, total=100,
+                                session_sha256=digest, private_directory=private)
+                    with closing(sqlite3.connect(path)) as db:
+                        bind_upload_session(db, expected_channel=channel, observed_channel=channel,
+                            media_sha256='a'*64, metadata_sha256='b'*64, total=100, session_url=url)
+                        db.commit()
+                        decision = (UploadDecision(action, video_id=video_id)
+                                    if action != 'resume' else UploadDecision('resume', 5))
+                        def verify(**kwargs):
+                            self.assertEqual(db.execute('SELECT attempt_id FROM youtube_probe_claims').fetchone(), ('first',))
+                            self.assertEqual(kwargs['expected_id'], video_id)
+                            self.assertEqual(kwargs['expected_channel'], channel)
+                            return verification
+                        with patch('youtube_resume._pacific_quota_day', return_value='2026-12-20'), \
+                             patch('youtube_resume.execute_status_probe', return_value=decision) as probe, \
+                             patch('youtube_resume.check_authenticated_video', side_effect=verify) as video, \
+                             patch('youtube_resume._send_fresh_reviewed_chunk') as send:
+                            result = execute_reserved_completion_probe(db, attempt_id='first', **args)
+                            self.assertEqual(result.action, expected)
+                            probe.assert_called_once()
+                            self.assertEqual(video.call_count, 0 if action == 'resume' else 1)
+                            send.assert_not_called()
+                            self.assertEqual(db.execute('SELECT general_units,upload_units FROM youtube_quota_attempts').fetchone(), (2,1))
+                            self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(), (0,))
+                    with closing(sqlite3.connect(path)) as reopened:
+                        if expected == 'receipt_recorded':
+                            self.assertEqual(reopened.execute('SELECT video_id FROM youtube_upload_receipts').fetchone(), (video_id,))
+                            with patch('youtube_resume.execute_status_probe') as probe:
+                                self.assertEqual(execute_reserved_completion_probe(
+                                    reopened, attempt_id='again', **args).action, 'reconcile')
+                                probe.assert_not_called()
+                        else:
+                            self.assertEqual(reopened.execute(
+                                "SELECT count(*) FROM sqlite_master WHERE name='youtube_upload_receipts'").fetchone(), (0,))
+
+
 if __name__ == '__main__': unittest.main()

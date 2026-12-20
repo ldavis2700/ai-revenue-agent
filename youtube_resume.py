@@ -651,7 +651,7 @@ def _execute_reserved_session_action(conn, *, project_id: str, attempt_id: str,
                                   access_token: str, expected_channel: str,
                                   media_sha256: str, metadata_sha256: str,
                                   total: int, session_url: str,
-                                  chunk_spec=None) -> UploadDecision:
+                                  chunk_spec=None, verify_completion=False) -> UploadDecision:
     """Shared exclusive guard for a probe or one freshly probed chunk; no publishing scheduler.
 
     All cooperating workers must use the same private durable database and
@@ -725,6 +725,9 @@ def _execute_reserved_session_action(conn, *, project_id: str, attempt_id: str,
                 result = _send_fresh_reviewed_chunk(
                     conn, access_token=access_token, day=day, decision=result,
                     media_path=chunk_spec[0], chunk_size=chunk_spec[1], **args)
+            if verify_completion and result.action == 'verify_channel_and_processing':
+                result = _commit_authenticated_completion(conn, access_token=access_token,
+                    day=day, attempt_id=attempt_id, decision=result, **args)
     finally:
         # Never clear a different worker's claim; never refund quota.
         try:
@@ -751,6 +754,88 @@ def _execute_reserved_session_action(conn, *, project_id: str, attempt_id: str,
                 conn.rollback()
             released = False
     return result if released else UploadDecision('reconcile')
+
+
+
+def _commit_authenticated_completion(conn, *, access_token, day, attempt_id, decision,
+                                     expected_channel, media_sha256, metadata_sha256,
+                                     total, session_url):
+    """Verify an observed completion and persist its ID before releasing the claim.
+
+    Invoked only inside the reserved session guard after an authenticated probe.
+    A receipt is not publication, playback, monetization, or full metadata QA.
+    No new upload or retry is permitted here.
+    """
+    import hashlib
+    import sqlite3
+    video_id = decision.video_id
+    if (not isinstance(video_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id)
+            or _pacific_quota_day() != day):
+        return UploadDecision('reconcile')
+    args = dict(expected_channel=expected_channel, media_sha256=media_sha256,
+                metadata_sha256=metadata_sha256, total=total, session_url=session_url)
+    if prepare_status_probe(conn, **args) is None:
+        return UploadDecision('reconcile')
+    verified = check_authenticated_video(access_token=access_token,
+                                          expected_id=video_id,
+                                          expected_channel=expected_channel)
+    if verified not in ('wait_processing', 'processed_nonpublic', 'provider_reports_public'):
+        return UploadDecision('reconcile')
+    if _pacific_quota_day() != day or conn.in_transaction:
+        return UploadDecision('reconcile')
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        key = (expected_channel, media_sha256)
+        claim = conn.execute("""SELECT attempt_id FROM youtube_probe_claims
+            WHERE channel=? AND media_sha256=?""", key).fetchone()
+        binding = conn.execute("""SELECT metadata_sha256,total,session_sha256
+            FROM youtube_upload_bindings WHERE channel=? AND media_sha256=?""", key).fetchone()
+        digest = hashlib.sha256(validate_session_url(session_url).encode('ascii')).hexdigest()
+        if (claim is None or tuple(claim) != (attempt_id,)
+                or binding is None or tuple(binding) != (metadata_sha256, total, digest)
+                or _pacific_quota_day() != day):
+            conn.rollback()
+            return UploadDecision('reconcile')
+        record_upload_receipt(conn, channel=expected_channel,
+            observed_channel=expected_channel, media_sha256=media_sha256,
+            metadata_sha256=metadata_sha256, session_url=session_url, video_id=video_id)
+        conn.commit()
+        return UploadDecision('receipt_recorded', video_id=video_id)
+    except (sqlite3.Error, ValueError):
+        if conn.in_transaction:
+            conn.rollback()
+        return UploadDecision('reconcile')
+
+
+def execute_reserved_completion_probe(conn, *, project_id: str, attempt_id: str,
+                                      probe_general_units: int, probe_upload_units: int,
+                                      general_limit: int, upload_limit: int,
+                                      access_token: str, expected_channel: str,
+                                      media_sha256: str, metadata_sha256: str, total: int,
+                                      session_sha256: str, private_directory) -> UploadDecision:
+    """Probe only, independently verify completion, and commit a private receipt.
+
+    Reserves the verified probe costs (including channels.list) plus one
+    general unit for videos.list. No media PUT, session start, or publishing.
+    Requires actual authorized OAuth/project, quota and private persistence.
+    A non-completion or uncertain outcome never creates a receipt.
+    """
+    if (not isinstance(access_token, str)
+            or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}', access_token)
+            or type(probe_general_units) is not int or not 1 <= probe_general_units < 10**9
+            or type(probe_upload_units) is not int or not 0 <= probe_upload_units <= 10**9):
+        return UploadDecision('blocked_preflight')
+    try:
+        session_url = load_private_session(private_directory, session_sha256)
+    except (ValueError, OSError, TypeError):
+        return UploadDecision('reconcile')
+    return _execute_reserved_session_action(
+        conn, project_id=project_id, attempt_id=attempt_id,
+        general_units=probe_general_units + 1, upload_units=probe_upload_units,
+        general_limit=general_limit, upload_limit=upload_limit,
+        access_token=access_token, expected_channel=expected_channel,
+        media_sha256=media_sha256, metadata_sha256=metadata_sha256,
+        total=total, session_url=session_url, verify_completion=True)
 
 
 def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
