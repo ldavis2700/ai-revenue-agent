@@ -726,7 +726,10 @@ class StartRequestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare_resumable_start_request(reviewed_metadata_sha256=digest,
                     total=1234, **dict(args, **{key:value}))
-        for length in (0,-1,True,1.2,2**63):
+        _, _, maximum_headers, _ = prepare_resumable_start_request(
+            reviewed_metadata_sha256=digest, total=256 * 1024**3, **args)
+        self.assertEqual(maximum_headers['X-Upload-Content-Length'], str(256 * 1024**3))
+        for length in (0,-1,True,1.2,256 * 1024**3 + 1,2**63):
             with self.assertRaises(ValueError):
                 prepare_resumable_start_request(reviewed_metadata_sha256=digest,
                     total=length, **args)

@@ -806,7 +806,7 @@ def prepare_resumable_start_request(*, reviewed_metadata_sha256: str, total: int
     from urllib.parse import urlencode
     if (not isinstance(reviewed_metadata_sha256, str)
             or not re.fullmatch(r'[0-9a-f]{64}', reviewed_metadata_sha256)
-            or type(total) is not int or not 0 < total <= 2**63 - 1):
+            or type(total) is not int or not 0 < total <= 256 * 1024**3):
         raise ValueError('invalid reviewed upload start')
     body, query, digest = prepare_upload_metadata(**metadata)
     if not hmac.compare_digest(reviewed_metadata_sha256, digest):
