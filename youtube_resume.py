@@ -901,7 +901,8 @@ def execute_reserved_upload_chunk(conn, *, project_id: str, attempt_id: str,
                                   access_token: str, expected_channel: str,
                                   media_sha256: str, metadata_sha256: str, total: int,
                                   session_sha256: str, private_directory, media_path,
-                                  chunk_size: int = 1024 * 1024) -> UploadDecision:
+                                  chunk_size: int = 1024 * 1024,
+                                  verify_completion: bool = False) -> UploadDecision:
     """One fresh status probe and at most one reviewed chunk under one claim.
 
     Requires independently verified OAuth/project, authorization, private
@@ -909,6 +910,9 @@ def execute_reserved_upload_chunk(conn, *, project_id: str, attempt_id: str,
     ownership verification. Both PUT costs are reserved even if no chunk is sent.
     Never starts a new session, automatically retries or records publication.
     A completion response still requires independent receipt and video checks.
+    When explicitly opted in, reserve an extra general unit and perform those
+    checks within the same claim, including completion found by the initial
+    probe. This records only a private upload receipt, not publication.
     """
     if (not isinstance(access_token, str)
             or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}', access_token)
@@ -920,7 +924,7 @@ def execute_reserved_upload_chunk(conn, *, project_id: str, attempt_id: str,
             or type(chunk_size) is not int
             or not 256 * 1024 <= chunk_size <= 4 * 1024 * 1024
             or chunk_size % (256 * 1024)
-            or media_path is None):
+            or media_path is None or type(verify_completion) is not bool):
         return UploadDecision('blocked_preflight')
     try:
         session_url = load_private_session(private_directory, session_sha256)
@@ -928,12 +932,13 @@ def execute_reserved_upload_chunk(conn, *, project_id: str, attempt_id: str,
         return UploadDecision('reconcile')
     return _execute_reserved_session_action(
         conn, project_id=project_id, attempt_id=attempt_id,
-        general_units=probe_general_units + chunk_general_units,
+        general_units=probe_general_units + chunk_general_units + int(verify_completion),
         upload_units=probe_upload_units + chunk_upload_units,
         general_limit=general_limit, upload_limit=upload_limit,
         access_token=access_token, expected_channel=expected_channel,
         media_sha256=media_sha256, metadata_sha256=metadata_sha256,
-        total=total, session_url=session_url, chunk_spec=(media_path, chunk_size))
+        total=total, session_url=session_url, chunk_spec=(media_path, chunk_size),
+        verify_completion=verify_completion)
 
 
 def prepare_upload_metadata(*, title: str, description: str, category_id: str,

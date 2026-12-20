@@ -1630,4 +1630,67 @@ class CompletionReceiptRaceTests(unittest.TestCase):
                     self.assertEqual(claims, [('replacement',)] if failure == 'claim_replaced' else [])
 
 
+class ChunkCompletionOptInTests(unittest.TestCase):
+    def test_completion_uses_same_claim_and_extra_quota_only_when_opted_in(self):
+        import hashlib, sqlite3, tempfile
+        from pathlib import Path
+        from contextlib import closing
+        from unittest.mock import patch
+        from youtube_resume import (bind_upload_session, retain_private_session,
+                                    execute_reserved_upload_chunk)
+        channel = 'UC' + 'a'*22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        video_id = 'abcDEF_123-'
+        complete = UploadDecision('verify_channel_and_processing', video_id=video_id)
+        for opt_in, initial_complete, verified, general_limit, expected in (
+                (True, False, 'processed_nonpublic', 10, 'receipt_recorded'),
+                (True, True, 'wait_processing', 10, 'receipt_recorded'),
+                (True, False, 'reconcile', 10, 'reconcile'),
+                (False, False, None, 10, 'verify_channel_and_processing'),
+                (True, False, None, 1, 'reconcile')):
+            with self.subTest(opt_in=opt_in, initial_complete=initial_complete,
+                              verified=verified, limit=general_limit), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                private = root/'sessions'
+                private.mkdir(mode=0o700)
+                session_digest = retain_private_session(private, url)
+                media = root/'video.mp4'
+                media.write_bytes(b'fictional media')
+                digest = hashlib.sha256(media.read_bytes()).hexdigest()
+                total = media.stat().st_size
+                args = dict(project_id='project-a', attempt_id='first',
+                            general_limit=general_limit, upload_limit=10,
+                            probe_general_units=1, probe_upload_units=1,
+                            chunk_general_units=0, chunk_upload_units=1,
+                            access_token='fictional-token', expected_channel=channel,
+                            media_sha256=digest, metadata_sha256='b'*64, total=total,
+                            session_sha256=session_digest, private_directory=private,
+                            media_path=media, verify_completion=opt_in)
+                with closing(sqlite3.connect(root/'private.sqlite')) as db:
+                    bind_upload_session(db, expected_channel=channel, observed_channel=channel,
+                        media_sha256=digest, metadata_sha256='b'*64, total=total, session_url=url)
+                    db.commit()
+                    def verify(**kwargs):
+                        self.assertEqual(db.execute('SELECT attempt_id FROM youtube_probe_claims').fetchone(), ('first',))
+                        self.assertEqual(kwargs['expected_id'], video_id)
+                        return verified
+                    with patch('youtube_resume._pacific_quota_day', return_value='2026-12-20'), \
+                         patch('youtube_resume.execute_status_probe', return_value=complete if initial_complete else UploadDecision('resume', 0)) as probe, \
+                         patch('youtube_resume._send_status_probe', return_value=complete) as send, \
+                         patch('youtube_resume.check_authenticated_video', side_effect=verify) as video:
+                        result = execute_reserved_upload_chunk(db, **args)
+                        self.assertEqual(result.action, expected)
+                        self.assertEqual(probe.call_count, int(general_limit > 1))
+                        self.assertEqual(send.call_count, int(general_limit > 1 and not initial_complete))
+                        self.assertEqual(video.call_count, int(opt_in and general_limit > 1))
+                    if general_limit > 1:
+                        self.assertEqual(db.execute('SELECT general_units,upload_units FROM youtube_quota_attempts').fetchone(),
+                                         (1+int(opt_in), 2))
+                    exists = db.execute("SELECT count(*) FROM sqlite_master WHERE name='youtube_upload_receipts'").fetchone()[0]
+                    self.assertEqual(bool(exists), expected == 'receipt_recorded')
+                    if exists:
+                        self.assertEqual(db.execute('SELECT video_id FROM youtube_upload_receipts').fetchone(), (video_id,))
+                    self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(), (0,))
+
+
 if __name__ == '__main__': unittest.main()
