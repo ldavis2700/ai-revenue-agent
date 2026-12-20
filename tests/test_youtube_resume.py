@@ -1361,4 +1361,80 @@ class GuardedChunkTransportTests(unittest.TestCase):
                         db.close()
 
 
+
+class UploadLifecycleRestartTests(unittest.TestCase):
+    def test_start_restart_ambiguous_final_chunk_then_completed_probe(self):
+        import hashlib, sqlite3, tempfile
+        from pathlib import Path
+        from contextlib import closing
+        from unittest.mock import patch
+        from youtube_resume import (execute_guarded_upload_start, prepare_upload_metadata,
+                                    execute_reserved_upload_chunk, record_upload_receipt)
+        channel = 'UC' + 'a'*22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        video_id = 'abcDEF_123-'
+        metadata = dict(title='Original test', description='Fictional data',
+                        category_id='27', privacy='private', made_for_kids=False,
+                        realistic_synthetic_media=False, paid_placement=False,
+                        notify_subscribers=False)
+        _, _, metadata_digest = prepare_upload_metadata(**metadata)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            private = root/'sessions'
+            private.mkdir(mode=0o700)
+            media = root/'media.mp4'
+            payload = b'fictional reviewed media'
+            media.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            path = root/'private.sqlite'
+            common = dict(project_id='project-a', general_limit=20, upload_limit=20,
+                          access_token='fictional-token', expected_channel=channel,
+                          media_sha256=digest, total=len(payload), media_path=media,
+                          private_directory=private)
+            with patch('youtube_resume._pacific_quota_day',return_value='2026-12-19'), \
+                 patch('youtube_resume.check_authenticated_channel',return_value='matched_expected_channel'):
+                with closing(sqlite3.connect(path)) as db, patch('http.client.HTTPSConnection') as post:
+                    post.return_value.getresponse.return_value.status = 200
+                    post.return_value.getresponse.return_value.getheaders.return_value = [('Location',url)]
+                    self.assertEqual(execute_guarded_upload_start(db,attempt_id='start',
+                        reviewed_metadata_sha256=metadata_digest,**common,**metadata),'session_bound')
+                    post.return_value.request.assert_called_once()
+                session_digest = hashlib.sha256(url.encode('ascii')).hexdigest()
+                args = dict(**common,metadata_sha256=metadata_digest,session_sha256=session_digest,
+                            probe_general_units=1,probe_upload_units=1,
+                            chunk_general_units=0,chunk_upload_units=1,chunk_size=256*1024)
+                with closing(sqlite3.connect(path)) as db, \
+                     patch('youtube_resume.execute_status_probe',return_value=UploadDecision('resume',0)) as probe, \
+                     patch('youtube_resume._send_status_probe',return_value=UploadDecision('reconcile')) as send:
+                    self.assertEqual(execute_reserved_upload_chunk(db,attempt_id='ambiguous',**args).action,'reconcile')
+                    probe.assert_called_once()
+                    send.assert_called_once()
+                    self.assertEqual(send.call_args.args[2][3],payload)
+                with closing(sqlite3.connect(path)) as db, \
+                     patch('youtube_resume.execute_status_probe',return_value=UploadDecision(
+                         'verify_channel_and_processing',video_id=video_id)) as probe, \
+                     patch('youtube_resume._send_status_probe') as send, \
+                     patch('http.client.HTTPSConnection') as post:
+                    self.assertEqual(execute_guarded_upload_start(db,attempt_id='repeat-start',
+                        reviewed_metadata_sha256=metadata_digest,**common,**metadata),'blocked_or_reconcile')
+                    post.assert_not_called()
+                    self.assertEqual(execute_reserved_upload_chunk(db,attempt_id='recover',**args),
+                        UploadDecision('verify_channel_and_processing',video_id=video_id))
+                    probe.assert_called_once()
+                    send.assert_not_called()
+                    self.assertEqual(db.execute("SELECT count(*) FROM sqlite_master WHERE name='youtube_upload_receipts'").fetchone(),(0,))
+                    # Simulate independently verified provider ownership before committing the receipt.
+                    record_upload_receipt(db,channel=channel,observed_channel=channel,
+                        media_sha256=digest,metadata_sha256=metadata_digest,
+                        session_url=url,video_id=video_id)
+                    db.commit()
+                with closing(sqlite3.connect(path)) as db, \
+                     patch('youtube_resume.execute_status_probe') as probe, \
+                     patch('youtube_resume._send_status_probe') as send:
+                    self.assertEqual(db.execute('SELECT video_id FROM youtube_upload_receipts').fetchone(),(video_id,))
+                    self.assertEqual(execute_reserved_upload_chunk(db,attempt_id='after-receipt',**args).action,'reconcile')
+                    probe.assert_not_called()
+                    send.assert_not_called()
+
+
 if __name__ == '__main__': unittest.main()
