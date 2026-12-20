@@ -1437,4 +1437,73 @@ class UploadLifecycleRestartTests(unittest.TestCase):
                     send.assert_not_called()
 
 
+
+class UploadClaimContentionTests(unittest.TestCase):
+    def test_concurrent_and_persisted_claim_blocks_second_worker_before_quota(self):
+        import hashlib, sqlite3, tempfile
+        from contextlib import closing
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import (bind_upload_session, retain_private_session,
+                                    execute_reserved_upload_chunk)
+        channel = 'UC' + 'a' * 22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            private = root / 'sessions'
+            private.mkdir(mode=0o700)
+            media = root / 'media.mp4'
+            payload = b'fictional reviewed media'
+            media.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            session_digest = retain_private_session(private, url)
+            path = root / 'private.sqlite'
+            args = dict(project_id='project-a', general_limit=10, upload_limit=10,
+                        probe_general_units=1, probe_upload_units=1,
+                        chunk_general_units=0, chunk_upload_units=1,
+                        access_token='fictional-token', expected_channel=channel,
+                        media_sha256=digest, metadata_sha256='b'*64,
+                        total=len(payload), session_sha256=session_digest,
+                        private_directory=private, media_path=media,
+                        chunk_size=256*1024)
+            with closing(sqlite3.connect(path)) as first, closing(sqlite3.connect(path)) as second:
+                bind_upload_session(first, expected_channel=channel, observed_channel=channel,
+                                    media_sha256=digest, metadata_sha256='b'*64,
+                                    total=len(payload), session_url=url)
+                first.commit()
+                def contested_probe(*a, **kw):
+                    self.assertEqual(second.execute(
+                        'SELECT attempt_id FROM youtube_probe_claims').fetchone(), ('first',))
+                    self.assertEqual(execute_reserved_upload_chunk(
+                        second, attempt_id='second', **args).action, 'reconcile')
+                    self.assertEqual(second.execute(
+                        'SELECT count(*) FROM youtube_quota_attempts').fetchone(), (1,))
+                    return UploadDecision('resume', 0)
+                with patch('youtube_resume._pacific_quota_day', return_value='2026-12-19'), \
+                     patch('youtube_resume.execute_status_probe', side_effect=contested_probe) as probe, \
+                     patch('youtube_resume._send_status_probe', return_value=UploadDecision(
+                         'verify_channel_and_processing', video_id='abcDEF_123-')) as send:
+                    self.assertEqual(execute_reserved_upload_chunk(
+                        first, attempt_id='first', **args).action,
+                        'verify_channel_and_processing')
+                    probe.assert_called_once()
+                    send.assert_called_once()
+                self.assertEqual(first.execute(
+                    'SELECT count(*) FROM youtube_probe_claims').fetchone(), (0,))
+                # Simulate an interrupted worker whose committed claim survived restart.
+                first.execute('INSERT INTO youtube_probe_claims VALUES (?,?,?)',
+                              (channel, digest, 'interrupted'))
+                first.commit()
+            with closing(sqlite3.connect(path)) as reopened, \
+                 patch('youtube_resume.execute_status_probe') as probe, \
+                 patch('youtube_resume._send_status_probe') as send:
+                self.assertEqual(execute_reserved_upload_chunk(
+                    reopened, attempt_id='after-restart', **args).action, 'reconcile')
+                probe.assert_not_called()
+                send.assert_not_called()
+                self.assertEqual(reopened.execute(
+                    'SELECT attempt_id FROM youtube_probe_claims').fetchone(), ('interrupted',))
+                self.assertEqual(reopened.execute(
+                    'SELECT count(*) FROM youtube_quota_attempts').fetchone(), (1,))
+
 if __name__ == '__main__': unittest.main()
