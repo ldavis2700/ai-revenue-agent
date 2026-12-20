@@ -115,6 +115,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_free_delivery_policy.py' -v
           python -m unittest discover -s tests -p 'test_revenue_worker.py' -v
           python -m unittest discover -s tests -p 'test_inherited_property_research.py' -v
+          python -m unittest discover -s tests -p 'test_assumable_mortgage_cycle.py' -v
           python -m unittest discover -s tests -p 'test_opportunity_intake.py' -v
           python -m unittest discover -s tests -p 'test_consignment_payout.py' -v
           python -m unittest discover -s tests -p 'test_notification_audit.py' -v
@@ -282,4 +283,5 @@ jobs:
         run: node --test tests/revenue_inbound_validation.test.mjs
       - name: Test Stripe revenue event normalization
         run: node --test tests/stripe_paid_event.test.mjs tests/stripe_apex_ownership.test.mjs tests/stripe_webhook_body.test.mjs tests/stripe_lead_attribution.test.mjs
+
 
