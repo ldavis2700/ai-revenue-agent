@@ -1570,4 +1570,64 @@ class CompletionReceiptOrchestrationTests(unittest.TestCase):
                                 "SELECT count(*) FROM sqlite_master WHERE name='youtube_upload_receipts'").fetchone(), (0,))
 
 
+class CompletionReceiptRaceTests(unittest.TestCase):
+    def test_changed_claim_binding_and_receipt_failure_are_fail_closed(self):
+        import sqlite3, tempfile
+        from pathlib import Path
+        from contextlib import closing
+        from unittest.mock import patch
+        from youtube_resume import (bind_upload_session, retain_private_session,
+                                    execute_reserved_completion_probe, record_upload_receipt)
+        channel = 'UC' + 'a'*22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        video_id = 'abcDEF_123-'
+        for failure in ('claim_replaced', 'binding_changed', 'receipt_write_failed'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                private = root/'sessions'
+                private.mkdir(mode=0o700)
+                digest = retain_private_session(private, url)
+                path = root/'private.sqlite'
+                args = dict(project_id='project-a', general_limit=10, upload_limit=10,
+                            probe_general_units=1, probe_upload_units=1,
+                            access_token='fictional-token', expected_channel=channel,
+                            media_sha256='a'*64, metadata_sha256='b'*64, total=100,
+                            session_sha256=digest, private_directory=private)
+                with closing(sqlite3.connect(path)) as db, closing(sqlite3.connect(path)) as other:
+                    bind_upload_session(db, expected_channel=channel, observed_channel=channel,
+                        media_sha256='a'*64, metadata_sha256='b'*64, total=100, session_url=url)
+                    db.commit()
+
+                    def verify(**kwargs):
+                        if failure == 'claim_replaced':
+                            other.execute("UPDATE youtube_probe_claims SET attempt_id='replacement'")
+                        elif failure == 'binding_changed':
+                            other.execute("UPDATE youtube_upload_bindings SET metadata_sha256=?", ('c'*64,))
+                        other.commit()
+                        return 'processed_nonpublic'
+
+                    def receipt(conn, **kwargs):
+                        if failure != 'receipt_write_failed':
+                            self.fail('stale claim or binding reached receipt writer')
+                        record_upload_receipt(conn, **kwargs)
+                        raise sqlite3.OperationalError('injected failure after insert')
+
+                    with patch('youtube_resume._pacific_quota_day', return_value='2026-12-20'), \
+                         patch('youtube_resume.execute_status_probe', return_value=UploadDecision(
+                             'verify_channel_and_processing', video_id=video_id)), \
+                         patch('youtube_resume.check_authenticated_video', side_effect=verify), \
+                         patch('youtube_resume.record_upload_receipt', side_effect=receipt) as writer, \
+                         patch('youtube_resume._send_fresh_reviewed_chunk') as send:
+                        result = execute_reserved_completion_probe(db, attempt_id='first', **args)
+                        self.assertEqual(result.action, 'reconcile')
+                        self.assertEqual(writer.call_count, int(failure == 'receipt_write_failed'))
+                        send.assert_not_called()
+                    exists = db.execute("SELECT count(*) FROM sqlite_master WHERE name='youtube_upload_receipts'").fetchone()[0]
+                    if exists:
+                        self.assertEqual(db.execute('SELECT count(*) FROM youtube_upload_receipts').fetchone(), (0,))
+                    self.assertEqual(db.execute('SELECT general_units,upload_units FROM youtube_quota_attempts').fetchone(), (2,1))
+                    claims = db.execute('SELECT attempt_id FROM youtube_probe_claims').fetchall()
+                    self.assertEqual(claims, [('replacement',)] if failure == 'claim_replaced' else [])
+
+
 if __name__ == '__main__': unittest.main()
