@@ -1693,4 +1693,74 @@ class ChunkCompletionOptInTests(unittest.TestCase):
                     self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(), (0,))
 
 
+class ReviewedVideoMetadataTests(unittest.TestCase):
+    def setUp(self):
+        from youtube_resume import prepare_upload_metadata
+        self.video_id = 'abcDEF_123-'
+        self.channel = 'UC' + 'a'*22
+        self.metadata = dict(title='Reviewed lesson', description='Original description',
+                             category_id='27', privacy='private', made_for_kids=False,
+                             realistic_synthetic_media=True, paid_placement=False,
+                             notify_subscribers=False)
+        _, _, self.digest = prepare_upload_metadata(**self.metadata)
+        self.response = {'items': [{'id': self.video_id,
+            'snippet': {'channelId': self.channel, 'title': self.metadata['title'],
+                        'description': self.metadata['description'], 'categoryId': '27'},
+            'status': {'uploadStatus': 'processed', 'privacyStatus': 'private',
+                       'selfDeclaredMadeForKids': False, 'madeForKids': False},
+            'processingDetails': {'processingStatus': 'succeeded'},
+            'paidProductPlacementDetails': {'hasPaidProductPlacement': False}}]}
+
+    def classify(self, response=None, digest=None, metadata=None):
+        from youtube_resume import verify_reviewed_video_metadata
+        return verify_reviewed_video_metadata(expected_id=self.video_id,
+            expected_channel=self.channel,
+            reviewed_metadata_sha256=self.digest if digest is None else digest,
+            response=self.response if response is None else response,
+            **(self.metadata if metadata is None else metadata))
+
+    def test_readable_match_does_not_require_write_only_synthetic_echo(self):
+        self.assertEqual(self.classify(), 'reviewed_readable_metadata_matched')
+        self.response['items'][0]['status']['containsSyntheticMedia'] = False
+        self.assertEqual(self.classify(), 'reviewed_readable_metadata_matched')
+
+    def test_exact_review_includes_unreadable_request_fields(self):
+        for field in ('notify_subscribers', 'realistic_synthetic_media'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.classify(metadata={**self.metadata, field: not self.metadata[field]})
+        with self.assertRaises(ValueError):
+            self.classify(digest='0'*64)
+
+    def test_privacy_audience_schedule_and_readable_metadata_fail_closed(self):
+        import copy
+        for part, field, value in (
+                ('snippet', 'title', 'Changed title'),
+                ('snippet', 'description', None),
+                ('snippet', 'categoryId', 27),
+                ('status', 'privacyStatus', 'public'),
+                ('status', 'privacyStatus', 'unlisted'),
+                ('status', 'publishAt', '2027-01-01T00:00:00Z'),
+                ('status', 'selfDeclaredMadeForKids', 0),
+                ('status', 'madeForKids', True),
+                ('paidProductPlacementDetails', 'hasPaidProductPlacement', None)):
+            with self.subTest(part=part, field=field):
+                response = copy.deepcopy(self.response)
+                response['items'][0][part][field] = value
+                self.assertEqual(self.classify(response), 'metadata_mismatch_or_unverified')
+        self.response['items'][0].pop('paidProductPlacementDetails')
+        self.assertEqual(self.classify(), 'metadata_mismatch_or_unverified')
+
+    def test_wait_failure_and_wrong_identity_are_not_acceptance(self):
+        video = self.response['items'][0]
+        video['status']['uploadStatus'] = 'uploaded'
+        video['processingDetails']['processingStatus'] = 'processing'
+        self.assertEqual(self.classify(), 'wait_processing')
+        video['status']['privacyStatus'] = 'public'
+        self.assertEqual(self.classify(), 'metadata_mismatch_or_unverified')
+        video['status']['uploadStatus'] = 'rejected'
+        self.assertEqual(self.classify(), 'blocked_provider_failure')
+        video['snippet']['channelId'] = 'UC' + 'b'*22
+        self.assertEqual(self.classify(), 'reconcile')
+
+
 if __name__ == '__main__': unittest.main()

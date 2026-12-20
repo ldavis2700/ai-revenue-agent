@@ -1412,3 +1412,52 @@ def execute_guarded_upload_start(conn, *, project_id: str, attempt_id: str,
                 connection.close()
             except (OSError, http.client.HTTPException):
                 pass
+
+
+def verify_reviewed_video_metadata(*, expected_id: str, expected_channel: str,
+                                  reviewed_metadata_sha256: str,
+                                  response: dict, **metadata) -> str:
+    """Compare readable owner-authorized video metadata with the exact review.
+
+    Use a receipt-bound expected ID/channel and a fresh authenticated videos.list
+    result with snippet,status,processingDetails,paidProductPlacementDetails.
+    This is offline classification, not proof of response provenance, media
+    identity, playback or publication. The caller must separately reconcile
+    the receipt and actual provider response. containsSyntheticMedia is echoed
+    by write responses but is not returned by videos.list; notifySubscribers is
+    a request setting, not readable proof of notification. Neither is certified
+    here. The reviewed digest still binds both settings. Never retry an upload
+    or change privacy based on a mismatch or missing field.
+    """
+    import hmac
+    import json
+    body, _, digest = prepare_upload_metadata(**metadata)
+    if (not isinstance(reviewed_metadata_sha256, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', reviewed_metadata_sha256)
+            or not hmac.compare_digest(digest, reviewed_metadata_sha256)):
+        raise ValueError('video metadata differs from reviewed revision')
+    result = verify_video_resource(expected_id=expected_id,
+                                   expected_channel=expected_channel,
+                                   response=response)
+    if result not in ('wait_processing', 'processed_nonpublic', 'provider_reports_public'):
+        return result
+    expected = json.loads(body)
+    observed = response['items'][0]
+    snippet = observed['snippet']
+    status = observed['status']
+    placement = observed.get('paidProductPlacementDetails')
+    for field in ('title', 'description', 'categoryId'):
+        if (type(snippet.get(field)) is not str
+                or snippet[field] != expected['snippet'][field]):
+            return 'metadata_mismatch_or_unverified'
+    if (status.get('privacyStatus') != expected['status']['privacyStatus']
+            or 'publishAt' in status
+            or status.get('selfDeclaredMadeForKids') is not metadata['made_for_kids']
+            or status.get('madeForKids') is not metadata['made_for_kids']
+            or not isinstance(placement, dict)
+            or placement.get('hasPaidProductPlacement') is not metadata['paid_placement']):
+        return 'metadata_mismatch_or_unverified'
+    if result == 'wait_processing':
+        return result
+    return 'reviewed_readable_metadata_matched'
+
