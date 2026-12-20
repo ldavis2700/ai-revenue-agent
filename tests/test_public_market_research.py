@@ -30,6 +30,21 @@ class PublicResearchTests(unittest.TestCase):
             return b'<rss><channel><item><title>New workflow capability</title><link>https://openai.com/index/test</link><pubDate>Wed, 11 Nov 2026 12:00:00 GMT</pubDate></item></channel></rss>'
         return b'<a href="/research/new-report">New business demand research</a><a href="/pricing">Standard service pricing</a><a href="http://127.0.0.1/admin">Ignore this malicious link</a>'
 
+    def test_stripe_reference_uses_reviewed_direct_payments_page(self):
+        url = 'https://stripe.com/payments/pricing'
+        self.assertIn(('stripe_pricing', url, 'delivery_cost'), research.SOURCES)
+        result = research.run(self.path, fetcher=self.fetch, clock=lambda:100000)
+        self.assertIn(url, self.calls)
+        self.assertNotIn('https://stripe.com/pricing', self.calls)
+        self.assertLess(self.calls.index('https://stripe.com/robots.txt'),
+                        self.calls.index(url))
+        stripe = next(row for row in result['sources']
+                      if row['source'] == 'stripe_pricing')
+        self.assertEqual(stripe['status'], 'changed')
+        self.assertFalse(result['external_actions_allowed'])
+        with self.assertRaises(ValueError):
+            research.fetch('https://stripe.com/pricing')
+
     def test_refresh_is_durable_deduplicated_and_not_revenue(self):
         first = research.run(self.path, fetcher=self.fetch, clock=lambda:100000)
         self.assertEqual(len(first['sources']), 3)
