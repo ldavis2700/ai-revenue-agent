@@ -36,3 +36,34 @@ No automatic outreach without jurisdiction-specific legal/consent review; no aut
 ## Scale criteria
 
 Promote only when jurisdiction gates are satisfied, reliable lawful inputs exist, buyers and transactions have independently verified evidence, and net settled revenue exceeds all variable and human operating costs. Compare opportunity cost against APEX's better-validated service clients. Do not buy access to the advertised platform without independent cost/benefit evidence.
+
+
+## Standalone worker integration candidate — December 20, 2026
+
+The new recording shows Tranchi's comparable-sales/contract/cash-buyer tools and
+a $100,000 minus $40,000 gross spread illustration; neither that spread nor the
+advertised monthly income is settled profit. Tranchi's own [terms](https://tranchi.ai/terms-of-services)
+disclaim income guarantees. For the Ohio example, [ORC §5301.95](https://codes.ohio.gov/ohio-revised-code/section-5301.95)
+requires a separate signed written disclosure before a wholesaler/grantee enters
+a binding residential purchase contract, effective March 2, 2026. This does not
+establish a license exemption, estate authority, or clearance for any specific deal.
+
+The existing continuous worker calls the research-only stage after authorized
+inbound, portfolio planning and general research; it uses the existing
+`model_research_daily` ledger, one record per model/day/jurisdiction, with no
+new service or spend. Repeated unchanged cycles are idempotent. Missing inputs
+record a safe no-op; a valid same-day input may replace a blocked result.
+After successful review, the worker does not overwrite that day's state.
+
+Optional `APEX_INHERITED_PROPERTY_INPUT` points to an explicitly approved,
+owner-private regular JSON file outside the source tree (0600, max 256 KiB,
+100 records); the default is no input. Data must have an explicit US-state
+jurisdiction, an authorization attestation, per-gate jurisdiction-matched dated
+professional review references and fresh listing, sale authority, closed-sale
+and buyer-price references. Attestations and links still require independent
+verification; they are not legal opinions. Only counts and blocker categories,
+not property/person identifiers or source URLs, enter the worker ledger/logs.
+Use permitted feeds and do not harvest personal contact information. The stage
+never performs outbound actions, creates deals, or counts estimated fees as
+revenue. Identify a lawful feed and verify recurring deployed runs before
+describing the standalone app as actively screening real opportunities.
