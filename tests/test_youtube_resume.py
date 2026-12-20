@@ -1292,4 +1292,73 @@ class GuardedStartTransportTests(unittest.TestCase):
                         db.close()
 
 
+class GuardedChunkTransportTests(unittest.TestCase):
+    def test_fresh_probe_and_single_chunk_or_no_write(self):
+        import hashlib, sqlite3, tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from youtube_resume import (bind_upload_session, retain_private_session,
+                                    execute_reserved_upload_chunk)
+        channel = 'UC' + 'a'*22
+        url = 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=fictional'
+        original = b'a' * (256*1024) + b'final'
+        for probe, chunk_result, changed, expected, sends in (
+                (UploadDecision('resume',0), UploadDecision('resume',256*1024), False, 'probe_required',1),
+                (UploadDecision('resume',0), UploadDecision('resume',len(original)), False, 'reconcile',1),
+                (UploadDecision('resume',256*1024), UploadDecision('verify_channel_and_processing',video_id='abcDEF_123-'), False, 'verify_channel_and_processing',1),
+                (UploadDecision('resume',0), UploadDecision('verify_channel_and_processing',video_id='abcDEF_123-'), False, 'reconcile',1),
+                (UploadDecision('resume',0), UploadDecision('backoff_then_probe',retry_after_seconds=120), False, 'backoff_then_probe',1),
+                (UploadDecision('resume',0), UploadDecision('reconcile'), False, 'reconcile',1),
+                (UploadDecision('resume',0), UploadDecision('resume',0), False, 'backoff_then_probe',1),
+                (UploadDecision('resume',0), UploadDecision('reconcile'), True, 'reconcile',0),
+                (UploadDecision('backoff_then_probe',retry_after_seconds=90), None, False, 'backoff_then_probe',0),
+                (UploadDecision('verify_channel_and_processing',video_id='abcDEF_123-'), None, False, 'verify_channel_and_processing',0)):
+            with self.subTest(probe=probe, chunk_result=chunk_result, changed=changed):
+                with tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    private = root/'sessions'
+                    private.mkdir(mode=0o700)
+                    media = root/'media.mp4'
+                    media.write_bytes(b'b'+original[1:] if changed else original)
+                    digest = hashlib.sha256(original).hexdigest()
+                    db = sqlite3.connect(root/'private.sqlite')
+                    try:
+                        session_digest = retain_private_session(private,url)
+                        bind_upload_session(db,expected_channel=channel,observed_channel=channel,
+                                            media_sha256=digest,metadata_sha256='b'*64,
+                                            total=len(original),session_url=url)
+                        db.commit()
+                        args = dict(project_id='project-a',probe_general_units=1,probe_upload_units=1,
+                                    chunk_general_units=0,chunk_upload_units=1,
+                                    general_limit=10,upload_limit=10,access_token='fictional-token',
+                                    expected_channel=channel,media_sha256=digest,metadata_sha256='b'*64,
+                                    total=len(original),session_sha256=session_digest,
+                                    private_directory=private,media_path=media,chunk_size=256*1024)
+                        def send(*a):
+                            self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(),(1,))
+                            return chunk_result
+                        with patch('youtube_resume._pacific_quota_day',return_value='2026-12-19'), \
+                             patch('youtube_resume.execute_status_probe',return_value=probe) as read, \
+                             patch('youtube_resume._send_status_probe',side_effect=send) as write:
+                            result=execute_reserved_upload_chunk(db,attempt_id='first',**args)
+                            self.assertEqual(result.action,expected)
+                            read.assert_called_once()
+                            self.assertEqual(write.call_count,sends)
+                            if sends:
+                                _,_,request=write.call_args.args
+                                start=probe.offset
+                                payload=original[start:start+256*1024]
+                                self.assertEqual(request[0],'PUT')
+                                self.assertEqual(request[3],payload)
+                                self.assertEqual(request[2]['Content-Range'],
+                                                 f'bytes {start}-{start+len(payload)-1}/{len(original)}')
+                            self.assertEqual(db.execute('SELECT general_units,upload_units FROM youtube_quota_attempts').fetchone(),(1,2))
+                            self.assertEqual(db.execute('SELECT count(*) FROM youtube_probe_claims').fetchone(),(0,))
+                            execute_reserved_upload_chunk(db,attempt_id='first',**args)
+                            read.assert_called_once()
+                            self.assertEqual(write.call_count,sends)
+                    finally:
+                        db.close()
+
+
 if __name__ == '__main__': unittest.main()

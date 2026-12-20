@@ -645,13 +645,14 @@ def reserve_reconciliation_quota(conn, *, project_id: str, attempt_id: str,
         return False
 
 
-def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
+def _execute_reserved_session_action(conn, *, project_id: str, attempt_id: str,
                                   general_units: int, upload_units: int,
                                   general_limit: int, upload_limit: int,
                                   access_token: str, expected_channel: str,
                                   media_sha256: str, metadata_sha256: str,
-                                  total: int, session_url: str) -> UploadDecision:
-    """Optional guarded status-only path; no upload or publication.
+                                  total: int, session_url: str,
+                                  chunk_spec=None) -> UploadDecision:
+    """Shared exclusive guard for a probe or one freshly probed chunk; no publishing scheduler.
 
     All cooperating workers must use the same private durable database and
     this guard for a given binding. Project, credential provenance and costs
@@ -720,6 +721,10 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
                 and _pacific_quota_day() == day):
             result = execute_status_probe(conn, access_token=access_token,
                                           _reserved_day=day, **args)
+            if chunk_spec is not None and result.action == 'resume':
+                result = _send_fresh_reviewed_chunk(
+                    conn, access_token=access_token, day=day, decision=result,
+                    media_path=chunk_spec[0], chunk_size=chunk_spec[1], **args)
     finally:
         # Never clear a different worker's claim; never refund quota.
         try:
@@ -746,6 +751,104 @@ def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
                 conn.rollback()
             released = False
     return result if released else UploadDecision('reconcile')
+
+
+def execute_reserved_status_probe(conn, *, project_id: str, attempt_id: str,
+                                  general_units: int, upload_units: int,
+                                  general_limit: int, upload_limit: int,
+                                  access_token: str, expected_channel: str,
+                                  media_sha256: str, metadata_sha256: str,
+                                  total: int, session_url: str) -> UploadDecision:
+    """Status-only public entry point; never sends media."""
+    return _execute_reserved_session_action(
+        conn, project_id=project_id, attempt_id=attempt_id,
+        general_units=general_units, upload_units=upload_units,
+        general_limit=general_limit, upload_limit=upload_limit,
+        access_token=access_token, expected_channel=expected_channel,
+        media_sha256=media_sha256, metadata_sha256=metadata_sha256,
+        total=total, session_url=session_url)
+
+
+def _send_fresh_reviewed_chunk(conn, *, access_token, day, decision, media_path,
+                               chunk_size, expected_channel, media_sha256,
+                               metadata_sha256, total, session_url):
+    """Internal only: invoked while the shared durable probe claim is held.
+
+    Never use an offset supplied by a caller or cached from an earlier run.
+    The caller has already reserved quota for both PUTs and the ownership GET.
+    """
+    args = dict(expected_channel=expected_channel, media_sha256=media_sha256,
+                metadata_sha256=metadata_sha256, total=total, session_url=session_url)
+    try:
+        request = prepare_status_probe(conn, **args)
+        if request is None or _pacific_quota_day() != day:
+            return UploadDecision('reconcile')
+        headers, body = prepare_reviewed_upload_chunk(
+            media_path, media_sha256=media_sha256, total=total,
+            decision=decision, chunk_size=chunk_size)
+        if (prepare_status_probe(conn, **args) != request
+                or _pacific_quota_day() != day):
+            return UploadDecision('reconcile')
+    except (ValueError, OSError):
+        return UploadDecision('reconcile')
+    # Same fixed TLS endpoint and bounded response parser as the probe.
+    # No automatic redirects, retries or cached offsets.
+    result = _send_status_probe(access_token, total,
+                                ('PUT', request[1], headers, body))
+    if prepare_status_probe(conn, **args) != request:
+        return UploadDecision('reconcile')
+    if result.action == 'resume':
+        if not decision.offset <= result.offset <= decision.offset + len(body):
+            return UploadDecision('reconcile')
+        if result.offset == decision.offset:
+            return UploadDecision('backoff_then_probe', retry_after_seconds=60)
+        return UploadDecision('probe_required')
+    if (result.action == 'verify_channel_and_processing'
+            and decision.offset + len(body) != total):
+        return UploadDecision('reconcile')
+    return result
+
+
+def execute_reserved_upload_chunk(conn, *, project_id: str, attempt_id: str,
+                                  probe_general_units: int, probe_upload_units: int,
+                                  chunk_general_units: int, chunk_upload_units: int,
+                                  general_limit: int, upload_limit: int,
+                                  access_token: str, expected_channel: str,
+                                  media_sha256: str, metadata_sha256: str, total: int,
+                                  session_sha256: str, private_directory, media_path,
+                                  chunk_size: int = 1024 * 1024) -> UploadDecision:
+    """One fresh status probe and at most one reviewed chunk under one claim.
+
+    Requires independently verified OAuth/project, authorization, private
+    persistent storage and conservative actual quota costs. Probe costs include
+    ownership verification. Both PUT costs are reserved even if no chunk is sent.
+    Never starts a new session, automatically retries or records publication.
+    A completion response still requires independent receipt and video checks.
+    """
+    if (not isinstance(access_token, str)
+            or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}', access_token)
+            or any(type(v) is not int or not 0 <= v <= 10**9 for v in
+                   (probe_general_units, probe_upload_units, chunk_general_units,
+                    chunk_upload_units))
+            or probe_general_units < 1
+            or chunk_general_units + chunk_upload_units < 1
+            or type(chunk_size) is not int
+            or not 256 * 1024 <= chunk_size <= 4 * 1024 * 1024
+            or chunk_size % (256 * 1024)
+            or media_path is None):
+        return UploadDecision('blocked_preflight')
+    try:
+        session_url = load_private_session(private_directory, session_sha256)
+    except (ValueError, OSError, TypeError):
+        return UploadDecision('reconcile')
+    return _execute_reserved_session_action(
+        conn, project_id=project_id, attempt_id=attempt_id,
+        general_units=probe_general_units + chunk_general_units,
+        upload_units=probe_upload_units + chunk_upload_units,
+        general_limit=general_limit, upload_limit=upload_limit,
+        access_token=access_token, expected_channel=expected_channel,
+        media_sha256=media_sha256, metadata_sha256=metadata_sha256,
+        total=total, session_url=session_url, chunk_spec=(media_path, chunk_size))
 
 
 def prepare_upload_metadata(*, title: str, description: str, category_id: str,
