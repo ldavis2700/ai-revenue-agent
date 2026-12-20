@@ -31,6 +31,12 @@ class CreditTriageTests(unittest.TestCase):
                 findings = triage({"accounts": [{"status": status}]})["findings"]
                 self.assertEqual([item["reason"] for item in findings], ["charge_off_review"])
 
+    def test_report_date_only_emits_a_valid_date(self):
+        self.assertEqual(triage({"report_date": "2024-02-29"})["report_date"], "2024-02-29")
+        for value in ("FICTIONAL PRIVATE NOTE", "2025-02-29", None, {}):
+            with self.subTest(value=value):
+                self.assertEqual(triage({"report_date": value})["report_date"], "unknown")
+
     def test_missing_limit_is_not_utilization(self):
         output = triage({"accounts": [{"balance": 200, "credit_limit": None}]})
         self.assertFalse(output["findings"])
