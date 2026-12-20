@@ -17,6 +17,11 @@ def triage(report: dict) -> dict:
     """Return non-identifying review recommendations and approval gates."""
     if not isinstance(report, dict):
         raise ValueError("Expected JSON object")
+    raw_date = report.get("report_date")
+    try:
+        report_date = date.fromisoformat(raw_date).isoformat()
+    except (TypeError, ValueError):
+        report_date = "unknown"
     findings = []
     for index, account in enumerate(report.get("accounts", [])):
         if not isinstance(account, dict):
@@ -46,7 +51,7 @@ def triage(report: dict) -> dict:
             "action": "Verify each collection's identity, balance, ownership and reporting dates with documentary evidence; do not assume a collection is inaccurate.",
             "reason": "collection_verification", "count": len(collections)})
     return {
-        "report_date": str(report.get("report_date") or "unknown"),
+        "report_date": report_date,
         "findings": findings,
         "requires_owner_approval": ["dispute_submission", "payment", "account_application",
                                     "creditor_contact", "data_transfer"],
