@@ -155,4 +155,22 @@ class WeeklyTests(unittest.TestCase):
    with self.assertRaises(ValueError):w.init(migrated,self.week,10)
    self.assertEqual(w.status(migrated,self.week)['planned'],10)
 
+ def test_same_video_cannot_count_as_independent_channels(self):
+  bad={**self.month,'sources':[dict(s) for s in self.sources]}
+  bad['sources'][1]['url']=bad['sources'][0]['url'].replace('www.','')
+  with self.assertRaisesRegex(ValueError,'multiple channels'):
+   w.record_monthly_genre(self.db,'2026-11',bad,self.now)
+  self.assertEqual(self.db.execute('SELECT COUNT(*) FROM monthly_genres').fetchone()[0],0)
+
+ def test_repeated_observations_same_video_and_channel_allowed(self):
+  repeat={**self.sources[0],'url':self.sources[0]['url'].replace('www.',''),'views':2000}
+  brief={**self.month,'sources':self.sources+[repeat]}
+  self.assertFalse(w.record_monthly_genre(self.db,'2026-11',brief,self.now)['duplicate'])
+  self.assertTrue(w.record_monthly_genre(self.db,'2026-11',brief,self.now)['duplicate'])
+
+ def test_blank_channel_cannot_enter_monthly_evidence(self):
+  brief={**self.month,'sources':self.sources+[{**self.sources[0],'channel_id':' '}]}
+  with self.assertRaises(ValueError):w.record_monthly_genre(self.db,'2026-11',brief,self.now)
+  self.assertEqual(self.db.execute('SELECT COUNT(*) FROM monthly_genres').fetchone()[0],0)
+
 if __name__=='__main__':unittest.main()
