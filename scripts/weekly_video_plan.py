@@ -94,6 +94,21 @@ def aware(value):
     if dt.tzinfo is None:raise ValueError('timestamp requires timezone')
     return dt
 
+def validate_video_channel_bindings(sources):
+    """Reject inconsistent video/channel attribution; allow repeat observations."""
+    video_channels={}
+    for source in sources:
+        url=source.get('url','')
+        match=re.fullmatch(r'https://(?:www\.)?youtube\.com/watch\?v=([A-Za-z0-9_-]{11})',url)
+        channel=source.get('channel_id')
+        if not match or not isinstance(channel,str) or not channel.strip() or channel != channel.strip():
+            raise ValueError('source video and channel identity required')
+        video_id=match.group(1)
+        if video_id in video_channels and video_channels[video_id]!=channel:
+            raise ValueError('source video attributed to multiple channels')
+        video_channels[video_id]=channel
+
+
 def record_monthly_genre(db,month,brief,now=None):
     now=now or datetime.now(timezone.utc)
     if not re.fullmatch(r'\d{4}-\d{2}', month):raise ValueError('invalid month')
@@ -102,6 +117,7 @@ def record_monthly_genre(db,month,brief,now=None):
     if observed.astimezone(TZ).strftime('%Y-%m')!=month:raise ValueError('month mismatch')
     if not timedelta(0)<=now-observed<=timedelta(days=7):raise ValueError('stale research')
     sources=brief.get('sources',[])
+    validate_video_channel_bindings(sources)
     if len({s.get('channel_id') for s in sources if s.get('channel_id')})<3:raise ValueError('three independent channels required')
     for source in sources:
         if not re.fullmatch(r'https://(www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]{11}',source.get('url','')):
