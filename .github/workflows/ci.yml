@@ -277,6 +277,8 @@ jobs:
           assert report['sales'] == 1
           assert report['net_revenue'] == 100
           PY
+      - name: Test Python consented inbound validation
+        run: python -m unittest discover -s tests -p 'test_capture_inbound_lead.py' -v
       - name: Test consented inbound validation
         run: node --test tests/revenue_inbound_validation.test.mjs
       - name: Test Stripe revenue event normalization
