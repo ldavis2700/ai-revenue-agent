@@ -1,3 +1,8 @@
+export const CONTACT_CONSENT_VERSION = "contact-v1";
+
+// Reject invalid storage characters and JS/Python whitespace differences in raw fields.
+const INVALID_STORED_TEXT = /[\u0000\u001C-\u001F\u0085\uD800-\uDFFF\uFEFF]/u;
+const invalidStoredText = (value) => typeof value === "string" && INVALID_STORED_TEXT.test(value);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isAllowedLeadOrigin(origin) {
@@ -6,7 +11,7 @@ export function isAllowedLeadOrigin(origin) {
 }
 
 export function text(value, max = 500) {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+  return typeof value === "string" ? value.trim().slice(0, max).replace(/[\uD800-\uDBFF]$/u, "") : "";
 }
 
 export function normalizeLeadPayload(value) {
@@ -15,17 +20,23 @@ export function normalizeLeadPayload(value) {
   const emailValue = payload.contact_email ?? payload.email;
   const rawEmail = typeof emailValue === "string" ? emailValue.trim() : "";
   const email = rawEmail.toLowerCase();
-  const company = text(payload.company_name ?? payload.company, 200);
+  const companyValue = payload.company_name ?? payload.company;
+  const rawCompany = typeof companyValue === "string" ? companyValue.trim() : "";
+  const company = rawCompany.slice(0, 200).replace(/[\uD800-\uDBFF]$/u, "");
   const problem = typeof payload.pain_point === "string" ? payload.pain_point.trim() : "";
   const errors = [];
 
   if ((payload.website_confirm != null && typeof payload.website_confirm !== "string")
-    || text(payload.website_confirm, 100)) errors.push("spam_check_failed");
-  if (rawEmail.length > 320 || email.length > 320 || !EMAIL_PATTERN.test(email)) errors.push("valid_contact_email_required");
-  if (!company) errors.push("company_name_required");
-  if (problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
+    || invalidStoredText(payload.website_confirm) || (typeof payload.website_confirm === "string" && payload.website_confirm.trim())) errors.push("spam_check_failed");
+  if (invalidStoredText(emailValue) || rawEmail.length > 320 || email.length > 320 || !EMAIL_PATTERN.test(email)) errors.push("valid_contact_email_required");
+  if (!company || invalidStoredText(companyValue)) errors.push("company_name_required");
+  if (invalidStoredText(payload.pain_point) || problem.length < 12 || problem.length > 1000) errors.push("problem_description_12_to_1000_characters_required");
+  if (["first_name", "last_name", "industry", "website", "campaign"].some((key) =>
+    invalidStoredText(payload[key]))) errors.push("invalid_optional_text");
   if (payload.contact_consent !== true) errors.push("affirmative_contact_consent_required");
   if (payload.privacy_acknowledged !== true) errors.push("privacy_acknowledgement_required");
+
+  if (payload.consent_version !== CONTACT_CONSENT_VERSION) errors.push("unsupported_consent_version");
 
   return { payload, email, company, errors };
 }

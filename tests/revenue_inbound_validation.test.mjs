@@ -19,6 +19,7 @@ test("normalizes a valid consented lead", () => {
     pain_point: "  We need clearer responses to new inquiries.  ",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   });
   assert.deepEqual(result.errors, []);
   assert.equal(result.email, "buyer@example.com");
@@ -32,6 +33,7 @@ test("supports legacy email and company aliases", () => {
     pain_point: "We need help responding to appointment inquiries.",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   });
   assert.deepEqual(result.errors, []);
 });
@@ -43,6 +45,7 @@ test("requires explicit contact consent and privacy acknowledgement", () => {
     pain_point: "Help us respond to new buyers faster.",
     contact_consent: "true",
     privacy_acknowledged: 1,
+    consent_version: "contact-v1",
   });
   assert.deepEqual(result.errors, [
     "affirmative_contact_consent_required",
@@ -56,6 +59,7 @@ test("requires meaningful preview context at the API boundary", () => {
     company_name: "Buyer Co",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   };
   const code = "problem_description_12_to_1000_characters_required";
   for (const pain_point of [undefined, "", "            ", "short", 123, {}, "x".repeat(1001)]) {
@@ -75,6 +79,7 @@ test("rejects the honeypot and malformed email addresses", () => {
       website_confirm: "spam",
       contact_consent: true,
       privacy_acknowledged: true,
+    consent_version: "contact-v1",
     });
     assert.ok(result.errors.includes("spam_check_failed"));
     assert.ok(result.errors.includes("valid_contact_email_required"));
@@ -97,7 +102,8 @@ test("trims and bounds stored text", () => {
 // Fake table simulates the existing unique (property_id,email_hash) constraint.
 // No customer records are read or written by this test.
 test("duplicate request preserves a revoked consent and processed status", async () => {
-  const original = { id: "existing", status: "opted_out", contact_allowed: false, pain_point: "old" };
+  // The deployed CHECK constraint represents revoked consent with suppressed + contact_allowed=false.
+  const original = { id: "existing", status: "suppressed", contact_allowed: false, pain_point: "old" };
   let persisted = { ...original };
   let options, selected;
   const fakeTable = {
@@ -201,6 +207,7 @@ test("rejects overlength email instead of silently changing the recipient", () =
     pain_point: "Help us answer new quote requests.",
     contact_consent: true,
     privacy_acknowledged: true,
+    consent_version: "contact-v1",
   };
   const overlong = "a".repeat(64) + "@" + "b".repeat(63) + "." +
     "c".repeat(63) + "." + "d".repeat(63) + "." + "e".repeat(63) + ".example.test";
@@ -224,6 +231,7 @@ test("rejects non-string identity fields rather than creating coerced recipients
     contact_email: "buyer@example.test", company_name: "Example Co",
     pain_point: "Help us respond to incoming inquiries.",
     contact_consent: true, privacy_acknowledged: true,
+    consent_version: "contact-v1",
   };
   for (const invalid of [["buyer@example.test"], {}, 123, true, {toString: "not callable"}]) {
     assert.ok(normalizeLeadPayload({...base, contact_email: invalid}).errors.includes("valid_contact_email_required"));
@@ -240,6 +248,7 @@ test("malformed honeypot values are rejected without conversion exceptions", () 
     contact_email: "buyer@example.test", company_name: "Example Co",
     pain_point: "Help us respond to incoming inquiries.",
     contact_consent: true, privacy_acknowledged: true,
+    consent_version: "contact-v1",
   };
   for (const website_confirm of [[], {}, false, 0, {toString: "not callable"}]) {
     assert.ok(normalizeLeadPayload({...base, website_confirm}).errors.includes("spam_check_failed"));
@@ -247,4 +256,94 @@ test("malformed honeypot values are rejected without conversion exceptions", () 
   for (const website_confirm of [undefined, null, "", "  "]) {
     assert.deepEqual(normalizeLeadPayload({...base, website_confirm}).errors, []);
   }
+});
+
+test("requires explicit current consent version, rejects missing or stale versions", () => {
+  const base = { email: "buyer@example.test", company: "Buyer Co", pain_point: "Need help with inquiry replies.", contact_consent: true, privacy_acknowledged: true };
+  assert.deepEqual(normalizeLeadPayload(base).errors, ["unsupported_consent_version"]);
+  assert.deepEqual(normalizeLeadPayload({ ...base, consent_version: "contact-v1" }).errors, []);
+  for (const consent_version of [undefined, null, "", " contact-v1 ", "contact-v2", 1, {}, ["contact-v1"]]) {
+    assert.deepEqual(normalizeLeadPayload({ ...base, consent_version }).errors, ["unsupported_consent_version"]);
+  }
+});
+
+test("rejects malformed Unicode in required fields without rejecting valid supplementary characters", () => {
+  const base = { contact_email: "synthetic@example.test", company_name: "Synthetic test only", pain_point: "Need help responding to inquiries", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const [field, value, error] of [
+    ["contact_email", "\ud800@example.test", "valid_contact_email_required"],
+    ["company_name", "Synthetic\udfff", "company_name_required"],
+    ["pain_point", "Need help with\ud800 inquiries", "problem_description_12_to_1000_characters_required"],
+  ]) {
+    assert.deepEqual(normalizeLeadPayload({ ...base, [field]: value }).errors, [error]);
+  }
+  assert.deepEqual(normalizeLeadPayload({ ...base, company_name: "Synthetic \u{1F680}", pain_point: "Need help with \u{1F680} inquiries" }).errors, []);
+});
+
+test("company cap preserves whole characters and rejects malformed input even past the cap", () => {
+  const base = { contact_email: "synthetic@example.test", pain_point: "Need help responding to inquiries", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const [company_name, expected] of [
+    ["x".repeat(199) + "\u{1F680}tail", "x".repeat(199)],
+    ["x".repeat(198) + "\u{1F680}tail", "x".repeat(198) + "\u{1F680}"],
+  ]) {
+    const result = normalizeLeadPayload({ ...base, company_name });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.company, expected);
+  }
+  assert.deepEqual(normalizeLeadPayload({ ...base, company_name: "x".repeat(201) + "\ud800" }).errors, ["company_name_required"]);
+});
+
+test("rejects NUL and malformed optional text before storage, preserves complete Unicode at caps", () => {
+  const base = { contact_email: "synthetic@example.test", company_name: "Synthetic only", pain_point: "Need help with inquiry replies", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const [field, error] of [["contact_email", "valid_contact_email_required"], ["company_name", "company_name_required"], ["pain_point", "problem_description_12_to_1000_characters_required"]]) {
+    for (const bad of ["\0", "\ud800"]) {
+      assert.deepEqual(normalizeLeadPayload({ ...base, [field]: base[field] + bad }).errors, [error]);
+    }
+  }
+  for (const [field, max] of [["first_name", 100], ["last_name", 100], ["industry", 120], ["website", 500], ["campaign", 120]]) {
+    for (const bad of ["\0", "\ud800"]) {
+      assert.deepEqual(normalizeLeadPayload({ ...base, [field]: "x".repeat(max + 1) + bad }).errors, ["invalid_optional_text"]);
+    }
+    for (const n of [max - 1, max - 2]) {
+      const value = "x".repeat(n) + "\u{1F680}";
+      assert.deepEqual(normalizeLeadPayload({ ...base, [field]: value }).errors, []);
+      assert.equal(text(value, max), n === max - 1 ? "x".repeat(n) : value);
+    }
+  }
+  assert.deepEqual(normalizeLeadPayload({ ...base, website_confirm: "\ud800" }).errors, ["spam_check_failed"]);
+  assert.deepEqual(normalizeLeadPayload(base).errors, []);
+});
+
+test("rejects ambiguous email whitespace before trim in both aliases", () => {
+  const base = { company_name: "Synthetic only", pain_point: "Need help with inquiry replies", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const field of ["contact_email", "email"]) {
+    for (const ch of ["\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\ufeff"]) {
+      for (const value of [ch + "buyer@example.test", "buyer@example.test" + ch, "buy" + ch + "er@example.test"]) {
+        assert.deepEqual(normalizeLeadPayload({ ...base, [field]: value }).errors, ["valid_contact_email_required"]);
+      }
+    }
+    const valid = normalizeLeadPayload({ ...base, [field]: " Buyer@Example.TEST " });
+    assert.deepEqual(valid.errors, []);
+    assert.equal(valid.email, "buyer@example.test");
+  }
+});
+
+test("rejects ambiguous whitespace in raw company, context, honeypot and optional text", () => {
+  const base = { email: "synthetic@example.test", pain_point: "Need help with inquiry replies", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  const fields = [
+    ["company_name", "company_name_required"], ["company", "company_name_required"],
+    ["pain_point", "problem_description_12_to_1000_characters_required"],
+    ["website_confirm", "spam_check_failed"],
+    ...["first_name", "last_name", "industry", "website", "campaign"].map(key => [key, "invalid_optional_text"]),
+  ];
+  for (const [field, error] of fields) {
+    for (const ch of ["\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\ufeff"]) {
+      for (const value of [ch, ch + "x".repeat(11), "x".repeat(501) + ch]) {
+        assert.deepEqual(normalizeLeadPayload({ ...base, company: "Synthetic only", [field]: value }).errors, [error], field);
+      }
+    }
+  }
+  const control = { ...base, company_name: "  Café \u{1F680}  ", pain_point: "  Need help with café inquiries  ", website_confirm: "\u00a0\t ", first_name: "  Zoë  " };
+  assert.deepEqual(normalizeLeadPayload(control).errors, []);
+  assert.equal(normalizeLeadPayload(control).company, "Café \u{1F680}");
+  assert.equal(text(control.first_name), "Zoë");
 });

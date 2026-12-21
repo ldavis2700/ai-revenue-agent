@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.111.0";
-import { normalizeLeadPayload, text, insertUniqueLead, readBoundedJson, isAllowedLeadOrigin } from "./lead-intake.mjs";
+import { CONTACT_CONSENT_VERSION, normalizeLeadPayload, text, insertUniqueLead, readBoundedJson, isAllowedLeadOrigin } from "./lead-intake.mjs";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const PROPERTY_ID = "003";
@@ -77,7 +77,7 @@ Deno.serve(async (req: Request) => {
     status: "new",
     contact_allowed: true,
     privacy_acknowledged: true,
-    consent_version: text(leadPayload.consent_version, 100) || "contact-v1",
+    consent_version: CONTACT_CONSENT_VERSION,
     consent_recorded_at: now,
     metadata: { campaign: text(leadPayload.campaign, 120) },
     updated_at: now,
