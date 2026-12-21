@@ -197,5 +197,29 @@ class InboundLeadTests(unittest.TestCase):
         self.assertEqual(capture_inbound_lead.normalize(base)[1], [])
 
 
+    def test_rejects_ambiguous_whitespace_in_all_raw_text_fields(self):
+        base = dict(email='synthetic@example.test', company='Synthetic only',
+                    pain_point='Need help with inquiry replies', contact_consent=True,
+                    privacy_acknowledged=True, consent_version='contact-v1')
+        fields = [('company_name', 'company_name_required'), ('company', 'company_name_required'),
+                  ('pain_point', 'problem_description_12_to_1000_characters_required'),
+                  ('website_confirm', 'spam_check_failed')]
+        fields += [(key, 'invalid_optional_text') for key in
+                   ('first_name', 'last_name', 'industry', 'website', 'campaign')]
+        for field, error in fields:
+            for ch in ('\x1c', '\x1d', '\x1e', '\x1f', '\u0085', '\ufeff'):
+                for value in (ch, ch + 'x' * 11, 'x' * 501 + ch):
+                    with self.subTest(field=field, value=repr(value)):
+                        self.assertEqual(capture_inbound_lead.normalize({**base, field: value}),
+                                         (None, [error]))
+        lead, errors = capture_inbound_lead.normalize({
+            **base, 'company_name': '  Café \U0001f680  ',
+            'pain_point': '  Need help with café inquiries  ',
+            'website_confirm': '\u00a0\t ', 'first_name': '  Zoë  '})
+        self.assertEqual(errors, [])
+        self.assertEqual(lead['company_name'], 'Café \U0001f680')
+        self.assertEqual(lead['first_name'], 'Zoë')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -326,3 +326,24 @@ test("rejects ambiguous email whitespace before trim in both aliases", () => {
     assert.equal(valid.email, "buyer@example.test");
   }
 });
+
+test("rejects ambiguous whitespace in raw company, context, honeypot and optional text", () => {
+  const base = { email: "synthetic@example.test", pain_point: "Need help with inquiry replies", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  const fields = [
+    ["company_name", "company_name_required"], ["company", "company_name_required"],
+    ["pain_point", "problem_description_12_to_1000_characters_required"],
+    ["website_confirm", "spam_check_failed"],
+    ...["first_name", "last_name", "industry", "website", "campaign"].map(key => [key, "invalid_optional_text"]),
+  ];
+  for (const [field, error] of fields) {
+    for (const ch of ["\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\ufeff"]) {
+      for (const value of [ch, ch + "x".repeat(11), "x".repeat(501) + ch]) {
+        assert.deepEqual(normalizeLeadPayload({ ...base, company: "Synthetic only", [field]: value }).errors, [error], field);
+      }
+    }
+  }
+  const control = { ...base, company_name: "  Café \u{1F680}  ", pain_point: "  Need help with café inquiries  ", website_confirm: "\u00a0\t ", first_name: "  Zoë  " };
+  assert.deepEqual(normalizeLeadPayload(control).errors, []);
+  assert.equal(normalizeLeadPayload(control).company, "Café \u{1F680}");
+  assert.equal(text(control.first_name), "Zoë");
+});

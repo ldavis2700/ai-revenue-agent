@@ -32,7 +32,7 @@ def utf16_length(value):
 
 
 def invalid_stored_text(value):
-    return re.search(r'[\x00\ud800-\udfff]', value) is not None
+    return isinstance(value, str) and re.search(r'[\x00\x1c-\x1f\u0085\ud800-\udfff\ufeff]', value) is not None
 
 
 def bounded_text(value, max_units):
@@ -46,22 +46,22 @@ def normalize(payload):
     email_value = alias_value(payload, 'contact_email', 'email')
     raw_email = string_value(email_value)
     email = raw_email.lower()
-    raw_company = string_value(alias_value(payload, 'company_name', 'company'))
+    company_value = alias_value(payload, 'company_name', 'company')
+    raw_company = string_value(company_value)
     company = raw_company.encode('utf-16-le', errors='surrogatepass')[:400].decode('utf-16-le', errors='ignore')
     problem = string_value(payload.get('pain_point'))
     errors = []
-    if (honeypot is not None and not isinstance(honeypot, str)) or string_value(honeypot):
+    if (honeypot is not None and not isinstance(honeypot, str)) or invalid_stored_text(honeypot) or string_value(honeypot):
         errors.append('spam_check_failed')
-    # Reject divergent JS/Python whitespace before trim or identity hashing.
-    if ((isinstance(email_value, str) and re.search(r'[\x1c-\x1f\u0085\ufeff]', email_value))
-            or invalid_stored_text(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
+    # Check raw text before language-specific trimming, truncation or identity hashing.
+    if (invalid_stored_text(email_value) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
             or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
         errors.append('valid_contact_email_required')
-    if not company or invalid_stored_text(raw_company):
+    if not company or invalid_stored_text(company_value):
         errors.append('company_name_required')
-    if invalid_stored_text(problem) or not 12 <= utf16_length(problem) <= 1000:
+    if invalid_stored_text(payload.get('pain_point')) or not 12 <= utf16_length(problem) <= 1000:
         errors.append('problem_description_12_to_1000_characters_required')
-    if any(invalid_stored_text(string_value(payload.get(key)))
+    if any(invalid_stored_text(payload.get(key))
            for key in ('first_name', 'last_name', 'industry', 'website', 'campaign')):
         errors.append('invalid_optional_text')
     if payload.get('contact_consent') is not True:
