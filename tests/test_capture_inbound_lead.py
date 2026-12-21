@@ -112,6 +112,20 @@ class InboundLeadTests(unittest.TestCase):
             self.assertIsNone(lead)
             self.assertIn('valid_contact_email_required', errors)
 
+    def test_rejects_ambiguous_email_whitespace_before_trim_in_both_aliases(self):
+        base = dict(company_name='Synthetic only', pain_point='Need help with inquiry replies',
+                    contact_consent=True, privacy_acknowledged=True, consent_version='contact-v1')
+        for field in ('contact_email', 'email'):
+            for ch in ('\x1c', '\x1d', '\x1e', '\x1f', '\u0085', '\ufeff'):
+                for value in (ch + 'buyer@example.test', 'buyer@example.test' + ch, 'buy' + ch + 'er@example.test'):
+                    with self.subTest(field=field, value=repr(value)):
+                        lead, errors = capture_inbound_lead.normalize({**base, field: value})
+                        self.assertIsNone(lead)
+                        self.assertEqual(errors, ['valid_contact_email_required'])
+            lead, errors = capture_inbound_lead.normalize({**base, field: ' Buyer@Example.TEST '})
+            self.assertEqual(errors, [])
+            self.assertEqual(lead['contact_email'], 'buyer@example.test')
+
     def test_server_controlled_consent_version(self):
         base = {'email': 'buyer@example.test', 'company': 'Buyer Co',
                 'pain_point': 'Synthetic inquiry needs a reply.', 'contact_consent': True, 'privacy_acknowledged': True}

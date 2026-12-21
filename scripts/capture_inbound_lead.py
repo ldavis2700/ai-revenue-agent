@@ -43,7 +43,8 @@ def normalize(payload):
     if not isinstance(payload, dict):
         payload = {}
     honeypot = payload.get('website_confirm')
-    raw_email = string_value(alias_value(payload, 'contact_email', 'email'))
+    email_value = alias_value(payload, 'contact_email', 'email')
+    raw_email = string_value(email_value)
     email = raw_email.lower()
     raw_company = string_value(alias_value(payload, 'company_name', 'company'))
     company = raw_company.encode('utf-16-le', errors='surrogatepass')[:400].decode('utf-16-le', errors='ignore')
@@ -51,7 +52,9 @@ def normalize(payload):
     errors = []
     if (honeypot is not None and not isinstance(honeypot, str)) or string_value(honeypot):
         errors.append('spam_check_failed')
-    if (invalid_stored_text(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
+    # Reject divergent JS/Python whitespace before trim or identity hashing.
+    if ((isinstance(email_value, str) and re.search(r'[\x1c-\x1f\u0085\ufeff]', email_value))
+            or invalid_stored_text(raw_email) or utf16_length(raw_email) > 320 or utf16_length(email) > 320
             or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email)):
         errors.append('valid_contact_email_required')
     if not company or invalid_stored_text(raw_company):

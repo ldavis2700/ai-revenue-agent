@@ -312,3 +312,17 @@ test("rejects NUL and malformed optional text before storage, preserves complete
   assert.deepEqual(normalizeLeadPayload({ ...base, website_confirm: "\ud800" }).errors, ["spam_check_failed"]);
   assert.deepEqual(normalizeLeadPayload(base).errors, []);
 });
+
+test("rejects ambiguous email whitespace before trim in both aliases", () => {
+  const base = { company_name: "Synthetic only", pain_point: "Need help with inquiry replies", contact_consent: true, privacy_acknowledged: true, consent_version: "contact-v1" };
+  for (const field of ["contact_email", "email"]) {
+    for (const ch of ["\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\ufeff"]) {
+      for (const value of [ch + "buyer@example.test", "buyer@example.test" + ch, "buy" + ch + "er@example.test"]) {
+        assert.deepEqual(normalizeLeadPayload({ ...base, [field]: value }).errors, ["valid_contact_email_required"]);
+      }
+    }
+    const valid = normalizeLeadPayload({ ...base, [field]: " Buyer@Example.TEST " });
+    assert.deepEqual(valid.errors, []);
+    assert.equal(valid.email, "buyer@example.test");
+  }
+});
