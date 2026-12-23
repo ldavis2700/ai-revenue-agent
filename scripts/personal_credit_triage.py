@@ -37,11 +37,22 @@ def triage(report: dict) -> dict:
         if (isinstance(balance, (int, float)) and isinstance(limit, (int, float))
                 and limit > 0 and "closed" not in status):
             ratio = balance / limit
-            if ratio >= .9:
+            if ratio >= .30:
                 findings.append({"item": label, "priority": "high",
-                    "action": "Review high individual-card utilization and consider an affordable balance reduction; no automatic payment.",
+                    "action": "Review individual revolving utilization and consider an affordable balance reduction after required obligations are covered; no automatic payment.",
                     "reason": "high_individual_utilization"})
-        if re.search(r"\bcharg(?:e|ed)[\s_-]+off\b", status) or account.get("charge_off") is True:
+        history = account.get("payment_statuses", [])
+        historical_charge_off = (
+            isinstance(history, list)
+            and any(isinstance(entry, dict) and
+                    re.search(r"\\bcharg(?:e|ed)[\\s_-]+off\\b",
+                              str(entry.get("status") or ""), re.IGNORECASE)
+                    for entry in history)
+        )
+        current_charge_off = bool(re.search(
+            r"\\bcharg(?:e|ed)[\\s_-]+off\\b", status, re.IGNORECASE
+        ))
+        if current_charge_off or historical_charge_off or account.get("charge_off") is True:
             findings.append({"item": label, "priority": "review",
                 "action": "Check charge-off reporting dates, ownership and balances against documentary evidence; dispute only verified inaccuracies with approval.",
                 "reason": "charge_off_review"})
