@@ -7,10 +7,14 @@ This is decision support, not a score predictor or a debt-collection service.
 from __future__ import annotations
 
 import json
-import re
 import sys
 from datetime import date
 from pathlib import Path
+
+
+def _is_charge_off(value: object) -> bool:
+    normalized = " ".join(str(value or "").lower().replace("-", " ").replace("_", " ").split())
+    return "charge off" in normalized or "charged off" in normalized
 
 
 def triage(report: dict) -> dict:
@@ -44,15 +48,10 @@ def triage(report: dict) -> dict:
         history = account.get("payment_statuses", [])
         historical_charge_off = (
             isinstance(history, list)
-            and any(isinstance(entry, dict) and
-                    re.search(r"\\bcharg(?:e|ed)[\\s_-]+off\\b",
-                              str(entry.get("status") or ""), re.IGNORECASE)
+            and any(isinstance(entry, dict) and _is_charge_off(entry.get("status"))
                     for entry in history)
         )
-        current_charge_off = bool(re.search(
-            r"\\bcharg(?:e|ed)[\\s_-]+off\\b", status, re.IGNORECASE
-        ))
-        if current_charge_off or historical_charge_off or account.get("charge_off") is True:
+        if _is_charge_off(status) or historical_charge_off or account.get("charge_off") is True:
             findings.append({"item": label, "priority": "review",
                 "action": "Check charge-off reporting dates, ownership and balances against documentary evidence; dispute only verified inaccuracies with approval.",
                 "reason": "charge_off_review"})
