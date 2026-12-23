@@ -13,6 +13,18 @@ class CreditTriageTests(unittest.TestCase):
         self.assertIn("high_individual_utilization", reasons)
         self.assertIn("payment", output["requires_owner_approval"])
 
+    def test_flags_utilization_above_thirty_percent(self):
+        output = triage({"accounts": [{"status": "Open", "balance": 188,
+                                      "credit_limit": 300}]})
+        self.assertIn("high_individual_utilization",
+                      {item["reason"] for item in output["findings"]})
+
+    def test_detects_charge_off_in_payment_history(self):
+        output = triage({"accounts": [{"status": "Closed",
+            "payment_statuses": [{"period": "2026-12", "status": "Charge off"}]}]})
+        self.assertEqual([item["reason"] for item in output["findings"]],
+                         ["charge_off_review"])
+
     def test_no_personal_identifiers_in_output(self):
         result = triage({"accounts": [{"creditor_name": "FICTIONAL CREDIT",
             "account_number": "123456", "status": "Closed",
