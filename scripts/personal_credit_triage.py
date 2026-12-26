@@ -27,8 +27,14 @@ def triage(report: dict) -> dict:
     except (TypeError, ValueError):
         report_date = "unknown"
     findings = []
-    for index, account in enumerate(report.get("accounts", [])):
+    input_warnings = []
+    accounts = report.get("accounts", [])
+    if not isinstance(accounts, list):
+        input_warnings.append("accounts_not_a_list")
+        accounts = []
+    for index, account in enumerate(accounts):
         if not isinstance(account, dict):
+            input_warnings.append("non_object_account_row_skipped")
             continue
         label = f"account_{index + 1}"  # intentionally omit creditor/account identity
         status = str(account.get("status") or "").lower()
@@ -56,12 +62,19 @@ def triage(report: dict) -> dict:
                 "action": "Check charge-off reporting dates, ownership and balances against documentary evidence; dispute only verified inaccuracies with approval.",
                 "reason": "charge_off_review"})
     collections = report.get("collections", [])
-    if isinstance(collections, list) and collections:
+    if not isinstance(collections, list):
+        input_warnings.append("collections_not_a_list")
+        collections = []
+    valid_collections = [item for item in collections if isinstance(item, dict)]
+    if len(valid_collections) != len(collections):
+        input_warnings.append("non_object_collection_row_skipped")
+    if valid_collections:
         findings.append({"item": "collections", "priority": "review",
             "action": "Verify each collection's identity, balance, ownership and reporting dates with documentary evidence; do not assume a collection is inaccurate.",
-            "reason": "collection_verification", "count": len(collections)})
+            "reason": "collection_verification", "count": len(valid_collections)})
     return {
         "report_date": report_date,
+        "input_warnings": input_warnings,
         "findings": findings,
         "requires_owner_approval": ["dispute_submission", "payment", "account_application",
                                     "creditor_contact", "data_transfer"],
