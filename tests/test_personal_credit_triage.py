@@ -53,6 +53,20 @@ class CreditTriageTests(unittest.TestCase):
         output = triage({"accounts": [{"balance": 200, "credit_limit": None}]})
         self.assertFalse(output["findings"])
 
+    def test_malformed_report_collections_are_reported_not_crashed(self):
+        output = triage({"accounts": None, "collections": "not-a-list"})
+        self.assertEqual(output["findings"], [])
+        self.assertEqual(set(output["input_warnings"]),
+                         {"accounts_not_a_list", "collections_not_a_list"})
+
+    def test_non_object_rows_are_skipped_and_reported(self):
+        output = triage({"accounts": [None, {"status": "Open", "past_due_amount": 10}],
+                         "collections": [None, {}]})
+        self.assertIn("non_object_account_row_skipped", output["input_warnings"])
+        self.assertIn("non_object_collection_row_skipped", output["input_warnings"])
+        self.assertEqual(output["findings"][0]["reason"], "reported_past_due")
+        self.assertEqual(output["findings"][1]["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
