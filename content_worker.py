@@ -26,7 +26,7 @@ MIN_FREE_DISK = 150_000_000
 MAX_EGRESS_DAY = 100_000_000
 PUBLIC_ORIGIN = 'https://apex-content-worker-production.up.railway.app'
 PUBLIC_PAGES = {'/': 'offer.html', '/offer.html': 'offer.html'}
-for _page in ('privacy', 'home-services', 'industries', 'partners', 'response-gap-audit', 'customer-reply-checker'):
+for _page in ('privacy', 'home-services', 'industries', 'partners', 'response-gap-audit', 'customer-reply-checker', 'quote-followup-checker'):
     PUBLIC_PAGES['/' + _page] = _page + '.html'
     PUBLIC_PAGES['/' + _page + '.html'] = _page + '.html'
 PUBLIC_CRAWL_FILES = {
@@ -66,7 +66,16 @@ def initialize():
         ''')
         db.execute("UPDATE jobs SET status='queued' WHERE status='rendering'")
 
+def narration_voice(m):
+    """Only fixed, local Flite voices; never accept a filter expression."""
+    voice = m.get('flite_voice', 'slt')
+    if voice not in ('slt', 'rms'):
+        raise ValueError('invalid_voice')
+    return voice
+
+
 def validate(m):
+    narration_voice(m)
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{2,79}', m.get('id', '')):
         raise ValueError('invalid_id')
     for k, maximum in [('title',100),('description',4000),('rights',1000)]:
@@ -89,7 +98,11 @@ def validate(m):
         total += len(scene['narration'])
     if total>5000:
         raise ValueError('narration_too_long')
-    return hashlib.sha256(json.dumps({k:v for k,v in m.items() if k!='id'},sort_keys=True).encode()).hexdigest()
+    # Explicit default and legacy omitted voice describe the same content.
+    digest_fields = {k:v for k,v in m.items() if k!='id'}
+    if digest_fields.get('flite_voice') == 'slt':
+        digest_fields.pop('flite_voice')
+    return hashlib.sha256(json.dumps(digest_fields,sort_keys=True).encode()).hexdigest()
 
 def ingest(directory):
     accepted=[]
@@ -136,12 +149,13 @@ def render(m, target):
     width,height=(720,1280) if m['format']=='vertical' else (1280,720)
     font='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
     bold='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+    voice = narration_voice(m)
     timeline=0; captions=[]; segments=[]
     with tempfile.TemporaryDirectory(prefix='render-',dir=STATE) as temporary:
         work=Path(temporary)
         for i,s in enumerate(m['scenes']):
             (work/'speech.txt').write_text(s['narration'])
-            run(['ffmpeg','-y','-v','error','-f','lavfi','-i','flite=textfile=speech.txt:voice=slt','speech.wav'],work)
+            run(['ffmpeg','-y','-v','error','-f','lavfi','-i',f'flite=textfile=speech.txt:voice={voice}','speech.wav'],work)
             seconds=duration(work/'speech.wav')+.4
             im=Image.new('RGB',(width,height),'#101C31'); d=ImageDraw.Draw(im)
             d.text((45,50),'RMC AI WORKSHOP',font=ImageFont.truetype(bold,26),fill='#46E2EF')
@@ -166,7 +180,7 @@ def render(m, target):
         target.mkdir()
         shutil.copyfile(work/'video.mp4',target/'video.mp4')
         (target/'captions.srt').write_text('\n'.join(captions))
-        manifest={**m,'duration_seconds':timeline,'bytes':size,'sha256':hashlib.sha256((target/'video.mp4').read_bytes()).hexdigest(),'status':'rendered_unpublished','production':'Original graphics; local CMU Flite slt narration; FFmpeg H.264/AAC. No paid API.'}
+        manifest={**m,'duration_seconds':timeline,'bytes':size,'sha256':hashlib.sha256((target/'video.mp4').read_bytes()).hexdigest(),'status':'rendered_unpublished','production':f'Original graphics; local CMU Flite {voice} narration; FFmpeg H.264/AAC. No paid API.'}
         (target/'manifest.json').write_text(json.dumps(manifest,indent=2))
 
 def disk_bytes():

@@ -27,6 +27,19 @@ class ContentWorkerTests(unittest.TestCase):
     def test_input_limits(self):
         self.m['scenes'][0]['narration']='x'*241
         with self.assertRaises(ValueError):c.validate(self.m)
+    def test_local_voice_allowlist_and_legacy_digest(self):
+        self.m.pop('flite_voice', None)
+        legacy = c.validate(self.m)
+        self.assertEqual(c.narration_voice(self.m), 'slt')
+        self.m['flite_voice']='slt'
+        self.assertEqual(c.validate(self.m),legacy)
+        self.m['flite_voice']='rms'
+        self.assertEqual(c.narration_voice(self.m),'rms')
+        self.assertNotEqual(c.validate(self.m),legacy)
+        for bad in (None, True, ['rms'], {'voice':'rms'}, 'rms:loop=1', '/tmp/voice', ''):
+            with self.subTest(voice=bad):
+                self.m['flite_voice']=bad
+                with self.assertRaisesRegex(ValueError,'invalid_voice'):c.validate(self.m)
     def test_completed_job_not_rendered_twice_after_restart(self):
         def fake(m,p):p.mkdir();(p/'video.mp4').write_bytes(b'video')
         with patch.object(c,'render',side_effect=fake) as render:
@@ -207,6 +220,30 @@ class ContentHTTPTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as exc:
             urlopen(self.url+'/sales/customer-reply-checker.html')
         self.assertEqual(exc.exception.code,404)
+
+    def test_quote_followup_checker_has_exact_routes_and_consented_preview(self):
+        for route in ('/quote-followup-checker', '/quote-followup-checker.html'):
+            with urlopen(self.url+route+'?utm_source=public') as response:
+                page=response.read().decode()
+                self.assertEqual(response.status,200)
+                self.assertIn('Quote follow-up checker',page)
+                self.assertIn('utm_campaign=quote_followup#lead-form',page)
+                self.assertIn('Fictional example',page)
+                self.assertIn('does not pass your entered conditions',page)
+                for forbidden in ('fetch(', 'localStorage', 'buy.stripe.com'):
+                    self.assertNotIn(forbidden,page)
+                self.assertEqual(response.headers['X-Content-Type-Options'],'nosniff')
+            with urlopen(Request(self.url+route,method='HEAD')) as response:
+                self.assertEqual(response.status,200)
+                self.assertEqual(response.read(),b'')
+        with urlopen(self.url+'/home-services') as response:
+            self.assertIn('href="/quote-followup-checker"',response.read().decode())
+        with urlopen(self.url+'/sitemap.xml') as response:
+            self.assertIn('<loc>'+c.PUBLIC_ORIGIN+'/quote-followup-checker</loc>',response.read().decode())
+        for route in ('/sales/quote-followup-checker.html','/content/resources/quote-followup-checker.html','/quote-followup-checker/../queue.db'):
+            with self.assertRaises(HTTPError) as exc:
+                urlopen(self.url+route)
+            self.assertEqual(exc.exception.code,404)
 
     def test_free_search_discovery_routes_are_exact_and_bounded(self):
         with urlopen(self.url+'/robots.txt') as response:
